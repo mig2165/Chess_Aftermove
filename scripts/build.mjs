@@ -9,7 +9,7 @@ const dist = path.join(root, "dist");
 await rm(dist, { recursive: true, force: true });
 await mkdir(dist, { recursive: true });
 
-for (const file of ["manifest.json", "popup.html", "popup.css", "review.html", "review.css", "background.js"]) {
+for (const file of ["manifest.json", "popup.html", "popup.css", "review.html", "review.css"]) {
   await cp(path.join(root, file), path.join(dist, file));
 }
 
@@ -19,15 +19,16 @@ try {
   if (error.code !== "ENOENT") throw error;
 }
 
-for (const [entry, output] of [
-  ["src/popup.js", "popup.js"],
-  ["src/review.js", "review.js"],
-  ["content.js", "content.js"]
+for (const [entry, output, format = "iife"] of [
+  ["src/popup.js", "popup.js", "iife"],
+  ["src/review.js", "review.js", "iife"],
+  ["content.js", "content.js", "iife"],
+  ["background.js", "background.js", "esm"]
 ]) {
   await build({
     entryPoints: [path.join(root, entry)],
     bundle: true,
-    format: "iife",
+    format,
     target: "chrome120",
     outfile: path.join(dist, output)
   });

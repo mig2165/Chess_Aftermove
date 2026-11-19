@@ -1,5 +1,8 @@
+import { isChessGameUrl } from "./recording-guard.js";
+
 const $ = (selector) => document.querySelector(selector);
 const recordButton = $("#record-button");
+const openLastReviewButton = $("#open-last-review-button");
 const stopRecordingButton = $("#stop-recording-button");
 const finishRecordingButton = $("#finish-recording-button");
 const recordState = $("#record-state");
@@ -7,6 +10,7 @@ const recordError = $("#record-error");
 const lookupStatus = $("#lookup-status");
 const importStatus = $("#import-status");
 const pgnFile = $("#pgn-file");
+const pgnDropzone = $("#pgn-dropzone");
 
 if (new URLSearchParams(location.search).get("fullPage") === "1") {
   document.documentElement.classList.add("full-page");
@@ -17,20 +21,21 @@ async function currentTab() {
   return tab;
 }
 
-function isChessGamePage(url) {
-  try {
-    const parsed = new URL(url);
-    return ["chess.com", "www.chess.com"].includes(parsed.hostname)
-      && /^\/(game|live|play)(\/|$)/.test(parsed.pathname);
-  } catch {
-    return false;
-  }
+function stopReasonMessage(reason) {
+  if (reason === "tab_closed") return "Previous recording stopped because its Chess.com tab was closed.";
+  if (reason === "navigated_away") return "Previous recording stopped because the tab left the game.";
+  if (reason === "browser_restarted") return "Previous recording cleared after browser restart.";
+  return "Previous recording stopped because its tab was lost.";
 }
 
 async function loadState() {
+  await chrome.runtime.sendMessage({ type: "VALIDATE_RECORDING" }).catch(() => {});
   const state = await chrome.storage.local.get([
     "recording",
     "recordingTabId",
+    "lastRecordingStopReason",
+    "lastRecordingStoppedAt",
+    "reviewPgn",
     "aiEnabled",
     "aiModel",
     "aiKey",
@@ -40,14 +45,25 @@ async function loadState() {
   ]);
   const tab = await currentTab();
   const recordingHere = state.recording && tab?.id === state.recordingTabId;
-  recordState.textContent = recordingHere
-    ? "Recording silently. Reviews stay locked until the result."
-    : state.recording
-      ? "A game is being recorded in another tab."
-      : "Ready when you are.";
+  const recentStopNotice = !state.recording
+    && state.lastRecordingStopReason
+    && (Date.now() - (state.lastRecordingStoppedAt || 0)) < 300000;
+  if (recentStopNotice) {
+    recordState.textContent = stopReasonMessage(state.lastRecordingStopReason);
+    chrome.storage.local.remove("lastRecordingStopReason").catch(() => {});
+  } else {
+    recordState.textContent = recordingHere
+      ? "Recording silently. Reviews stay locked until the result."
+      : state.recording
+        ? "A game is being recorded in another tab."
+        : "Ready when you are.";
+  }
   recordButton.textContent = recordingHere ? "Check for game end" : state.recording ? "Recording locked" : "Record this game";
   recordButton.classList.toggle("is-recording", Boolean(recordingHere));
   recordButton.disabled = Boolean(state.recording && !recordingHere);
+  if (openLastReviewButton) {
+    openLastReviewButton.hidden = Boolean(state.recording || !state.reviewPgn);
+  }
   stopRecordingButton.hidden = !state.recording;
   finishRecordingButton.hidden = !state.recording;
   stopRecordingButton.disabled = false;
@@ -61,27 +77,29 @@ async function loadState() {
     $("#username").value = preferredUser;
   }
 
+  const provider = state.aiProvider || "openai";
   $("#ai-enabled").checked = Boolean(state.aiEnabled);
-  $("#ai-model").value = state.aiModel || "gpt-4o-mini";
-  $("#ai-provider").value = state.aiProvider || "openai";
+  $("#ai-provider").value = provider;
+  $("#ai-model").value = state.aiModel || (provider === "google" ? "gemini-2.0-flash" : "gpt-4o-mini");
   $("#ai-key").value = state.aiKey || "";
 }
 
 recordButton.addEventListener("click", async () => {
   recordError.hidden = true;
   try {
+    await chrome.runtime.sendMessage({ type: "VALIDATE_RECORDING" }).catch(() => {});
     const tab = await currentTab();
     const state = await chrome.storage.local.get(["recording", "recordingTabId"]);
     if (state.recording && tab?.id === state.recordingTabId) {
       recordState.textContent = "Checking for game end…";
-      const response = await chrome.tabs.sendMessage(tab.id, { type: "CHECK_GAME_END" });
+      const response = await chrome.tabs.sendMessage(tab.id, { type: "CHECK_GAME_END", autoOpen: true });
       if (!response?.ok) throw new Error(response?.error || "The game has not ended yet.");
       recordState.textContent = "Game ended! Opening review…";
       setTimeout(() => window.close(), 500);
       return;
     }
     if (state.recording) throw new Error("Another Chess.com game is being recorded. Finish it before starting a review.");
-    if (!tab?.id || !isChessGamePage(tab.url)) {
+    if (!tab?.id || !isChessGameUrl(tab.url)) {
       throw new Error("Open a Chess.com game page first, then start recording before or during the game.");
     }
     const response = await chrome.tabs.sendMessage(tab.id, { type: "START_RECORDING", tabId: tab.id });
@@ -93,6 +111,11 @@ recordButton.addEventListener("click", async () => {
       : error.message;
     recordError.hidden = false;
   }
+});
+
+openLastReviewButton?.addEventListener("click", async () => {
+  await chrome.tabs.create({ url: chrome.runtime.getURL("review.html") });
+  window.close();
 });
 
 finishRecordingButton.addEventListener("click", async () => {
@@ -133,13 +156,20 @@ async function openReview(pgn) {
 }
 
 async function latestPublicGame(username) {
-  const user = encodeURIComponent(username.trim());
-  if (!/^[a-zA-Z0-9_-]{2,25}$/.test(username.trim())) throw new Error("Enter a valid Chess.com username.");
-  const archivesResponse = await fetch(`https://api.chess.com/pub/player/${user}/games/archives`);
+  const cleaned = username.trim().replace(/^@+/, "");
+  if (!/^[a-zA-Z0-9_-]{2,25}$/.test(cleaned)) throw new Error("Enter a valid Chess.com username.");
+  const user = encodeURIComponent(cleaned.toLowerCase());
+  const archivesResponse = await fetch(`https://api.chess.com/pub/player/${user}/games/archives`, {
+    cache: "no-store",
+    headers: { Accept: "application/json" }
+  });
   if (!archivesResponse.ok) throw new Error(archivesResponse.status === 404 ? "That Chess.com player was not found." : `Chess.com returned ${archivesResponse.status}.`);
   const { archives = [] } = await archivesResponse.json();
   for (const archive of [...archives].reverse()) {
-    const response = await fetch(archive);
+    const response = await fetch(archive, {
+      cache: "no-store",
+      headers: { Accept: "application/json" }
+    });
     if (!response.ok) throw new Error(`Chess.com archive could not be read (${response.status}).`);
     const { games = [] } = await response.json();
     const latest = games
@@ -194,8 +224,7 @@ $("#pgn-button").addEventListener("click", async () => {
   }
 });
 
-pgnFile.addEventListener("change", async () => {
-  const file = pgnFile.files?.[0];
+async function importPgnFile(file) {
   if (!file) return;
   importStatus.textContent = `Reading ${file.name}…`;
   try {
@@ -212,26 +241,78 @@ pgnFile.addEventListener("change", async () => {
     importStatus.textContent = `${file.name} loaded. Opening its review.`;
   } catch (error) {
     importStatus.textContent = error.message;
+  }
+}
+
+pgnFile.addEventListener("change", async () => {
+  const file = pgnFile.files?.[0];
+  try {
+    await importPgnFile(file);
   } finally {
     pgnFile.value = "";
   }
 });
 
+if (pgnDropzone) {
+  const prevent = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  for (const evt of ["dragenter", "dragover"]) {
+    pgnDropzone.addEventListener(evt, (e) => {
+      prevent(e);
+      pgnDropzone.classList.add("is-dragover");
+    });
+  }
+  for (const evt of ["dragleave", "drop"]) {
+    pgnDropzone.addEventListener(evt, (e) => {
+      prevent(e);
+      pgnDropzone.classList.remove("is-dragover");
+    });
+  }
+  pgnDropzone.addEventListener("drop", (e) => {
+    const file = e.dataTransfer?.files?.[0];
+    if (file) importPgnFile(file);
+  });
+}
+
+$("#ai-provider").addEventListener("change", (event) => {
+  const isGoogle = event.currentTarget.value === "google";
+  const modelInput = $("#ai-model");
+  if (!modelInput.value || modelInput.value === "gpt-4o-mini" || modelInput.value === "gemini-2.0-flash") {
+    modelInput.value = isGoogle ? "gemini-2.0-flash" : "gpt-4o-mini";
+  }
+});
+
 $("#save-settings").addEventListener("click", async () => {
   const key = $("#ai-key").value.trim();
+  const provider = $("#ai-provider").value;
+  const defaultModel = provider === "google" ? "gemini-2.0-flash" : "gpt-4o-mini";
   await chrome.storage.local.set({
     aiEnabled: $("#ai-enabled").checked && Boolean(key),
-    aiProvider: $("#ai-provider").value,
-    aiModel: $("#ai-model").value.trim() || "gpt-4o-mini",
+    aiProvider: provider,
+    aiModel: $("#ai-model").value.trim() || defaultModel,
     aiKey: key
   });
   $("#settings-status").textContent = key && $("#ai-enabled").checked
     ? "AI coach is enabled for completed-game questions."
-    : "Settings saved. Tick Enable OpenAI coaching and add an API key to use the AI coach.";
+    : "Settings saved. Tick Enable AI coaching and add an API key to use the AI coach.";
 });
 
 $("#ai-key").addEventListener("input", (event) => {
-  if (event.currentTarget.value.trim()) $("#ai-enabled").checked = true;
+  const val = event.currentTarget.value.trim();
+  if (val) {
+    $("#ai-enabled").checked = true;
+    const providerSelect = $("#ai-provider");
+    const modelInput = $("#ai-model");
+    if (val.startsWith("AIzaSy")) {
+      providerSelect.value = "google";
+      if (!modelInput.value || modelInput.value === "gpt-4o-mini") modelInput.value = "gemini-2.0-flash";
+    } else if (val.startsWith("sk-")) {
+      providerSelect.value = "openai";
+      if (!modelInput.value || modelInput.value === "gemini-2.0-flash") modelInput.value = "gpt-4o-mini";
+    }
+  }
 });
 
 loadState().catch((error) => {

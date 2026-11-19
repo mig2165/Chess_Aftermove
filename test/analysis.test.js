@@ -4,10 +4,12 @@ import { boardPoint, displaySquare } from "../src/board-view.js";
 import { Chess } from "chess.js";
 import { evaluationAtPly, formatEvaluation, formatEvaluationSwing, whiteAdvantageShare } from "../src/advantage.js";
 import { adjacentMistakePly, adjacentPly, classify, classifyPlayedMove, dispatchParallelTasks, isBadMove, moveAccuracy, moveLoss, moveMark, playerAccuracy, scoreFromInfo } from "../src/engine-logic.js";
+import { identifyOpening } from "../src/openings.js";
 import { localGameEndResult } from "../src/game-end.js";
 import { extractMoveTextFromNode, moveTokens, replayMoveTexts } from "../src/move-capture.js";
 import { terminalResultFromTexts } from "../src/terminal-result.js";
 import { detectGamePatterns } from "../src/reflection.js";
+import { isChessGameUrl, shouldStopRecordingForTab } from "../src/recording-guard.js";
 
 test("detectGamePatterns flags post-castling drift and premature queen moves", () => {
   const dummyEntries = [
@@ -390,4 +392,196 @@ test("a checkmating move sets the selected position advantage for its winner", (
     assert.equal(boardPoint("a8", false), "6.25,6.25");
     assert.equal(boardPoint("a8", true), "93.75,93.75");
   });
+});
+
+test("identifyOpening detects standard openings and book ply depth", () => {
+  const italian = identifyOpening(["e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5", "c3", "Nf6"]);
+  assert.equal(italian.eco, "C53");
+  assert.match(italian.name, /Italian Game/i);
+  assert.equal(italian.bookPlies, 7);
+
+  const sicilian = identifyOpening(["e4", "c5", "Nf3", "d6", "d4", "cxd4", "Nxd4", "Nf6", "Nc3", "a6"]);
+  assert.equal(sicilian.eco, "B90");
+  assert.match(sicilian.name, /Najdorf/i);
+  assert.equal(sicilian.bookPlies, 10);
+});
+
+test("book moves, winning-position Win% fairness, misses, and great moves classify accurately", () => {
+  // Book move is always 0 loss and category "book"
+  const bookRes = classifyPlayedMove({
+    beforeScore: { type: "cp", value: 20 },
+    afterScore: { type: "cp", value: 60 },
+    turn: "w",
+    actualSan: "Bb5",
+    bestSan: "Bc4",
+    isBook: true
+  });
+  assert.equal(bookRes.category, "book");
+  assert.equal(bookRes.loss, 0);
+
+  // Winning +8.00 -> +7.00 (100cp raw loss, ~2% win% loss) is Good, not Inaccuracy
+  const winningGood = classifyPlayedMove({
+    beforeScore: { type: "cp", value: 800 },
+    afterScore: { type: "cp", value: -700 },
+    turn: "w",
+    actualSan: "Rd1",
+    bestSan: "Qd5"
+  });
+  assert.equal(winningGood.category, "good");
+
+  // Punishing an opponent's blunder with the top move earns Great ("excellent")
+  const greatMove = classifyPlayedMove({
+    beforeScore: { type: "cp", value: 350 },
+    afterScore: { type: "cp", value: -350 },
+    turn: "w",
+    actualSan: "Nxf7",
+    bestSan: "Nxf7",
+    prevEntry: { category: "blunder" }
+  });
+  assert.equal(greatMove.category, "excellent");
+
+  // Missing a winning tactical opportunity from +3.00 back to +0.20 earns Miss ("miss")
+  const missMove = classifyPlayedMove({
+    beforeScore: { type: "cp", value: 300 },
+    afterScore: { type: "cp", value: -20 },
+    turn: "w",
+    actualSan: "h3",
+    bestSan: "Nxf7",
+    prevEntry: { category: "blunder" }
+  });
+  assert.equal(missMove.category, "miss");
+});
+
+test("playerAccuracy scores book moves at 100% and uses winLoss when available", () => {
+  const acc = playerAccuracy([
+    { turn: "w", category: "book", loss: 40, winLoss: 4 },
+    { turn: "w", category: "good", loss: 80, winLoss: 2 }
+  ], "w");
+  assert.ok(acc > 95);
+});
+
+test("isBadMove respects explicit good/book categories, adjacentMistakePly handles next/prev strings, and reflection checks castling ply", () => {
+  assert.equal(isBadMove({ category: "good", loss: 100 }), false);
+  assert.equal(isBadMove({ category: "book", loss: 90 }), false);
+
+  const entries = [
+    { ply: 1, category: "good", loss: 10 },
+    { ply: 2, category: "inaccuracy", loss: 85 },
+    { ply: 3, category: "good", loss: 15 },
+    { ply: 4, category: "blunder", loss: 350 }
+  ];
+  assert.equal(adjacentMistakePly(1, "next", entries), 2);
+  assert.equal(adjacentMistakePly(2, "next", entries), 4);
+  assert.equal(adjacentMistakePly(4, "prev", entries), 2);
+  assert.equal(adjacentMistakePly(2, "prev", entries), 2);
+
+  // Pawn mistake on ply 3 BEFORE White castles on ply 9 should NOT trigger king-safety
+  const preCastleHistory = [
+    { color: "w", san: "e4" }, { color: "b", san: "e5" },
+    { color: "w", san: "h3" }, { color: "b", san: "Nc6" },
+    { color: "w", san: "Nf3" }, { color: "b", san: "Nf6" },
+    { color: "w", san: "Bc4" }, { color: "b", san: "Bc5" },
+    { color: "w", san: "O-O" }
+  ];
+  const preCastlePatterns = detectGamePatterns(
+    [{ ply: 3, turn: "w", actualSan: "h3", category: "inaccuracy", loss: 90 }],
+    preCastleHistory,
+    { focusSide: "w" }
+  );
+  assert.equal(preCastlePatterns.some((p) => p.id === "king-safety"), false);
+});
+
+test("Chess.com-style Brilliant sacrifice detection, MultiPV=2 Great moves, and mate-walk protection", () => {
+  // Position right before 22. Bg7+ (Bishop on h6 sacrifices on g7 leading to Nxe8+)
+  const fenBeforeBg7 = "r1b1r2k/p4p1p/2pbpN1B/2p4p/8/P7/2P2PPP/1R3RK1 w - - 8 22";
+  const b = new Chess(fenBeforeBg7);
+  const bg7Move = b.move("Bg7+");
+  const brilliantRes = classifyPlayedMove({
+    beforeScore: { type: "cp", value: 850 },
+    afterScore: { type: "cp", value: -560 },
+    secondBestScore: { type: "cp", value: 614 },
+    fenBefore: fenBeforeBg7,
+    playedMove: bg7Move,
+    turn: "w",
+    actualSan: "Bg7+",
+    bestSan: "Nxe8"
+  });
+  assert.equal(brilliantRes.category, "brilliant");
+
+  // MultiPV=2 gap >= 10% awards Great ("excellent"), unless it's an immediate recapture
+  const greatRes = classifyPlayedMove({
+    beforeScore: { type: "cp", value: 150 },
+    afterScore: { type: "cp", value: -150 },
+    secondBestScore: { type: "cp", value: 0 },
+    playedMove: { to: "g1", captured: null },
+    turn: "w",
+    actualSan: "O-O",
+    bestSan: "O-O"
+  });
+  assert.equal(greatRes.category, "excellent");
+
+  const immediateRecap = classifyPlayedMove({
+    beforeScore: { type: "cp", value: 150 },
+    afterScore: { type: "cp", value: -150 },
+    secondBestScore: { type: "cp", value: -100 },
+    playedMove: { to: "h5", captured: "q" },
+    turn: "b",
+    actualSan: "gxh5",
+    bestSan: "gxh5",
+    prevEntry: { to: "h5", captured: "q", category: "excellent" }
+  });
+  assert.equal(immediateRecap.category, "best");
+
+  // Walking into forced mate is caught as mistake/blunder even at low win%
+  const mateWalk = classifyPlayedMove({
+    beforeScore: { type: "cp", value: -850 },
+    afterScore: { type: "mate", value: 5 },
+    turn: "b",
+    actualSan: "Kh4",
+    bestSan: "Kg5"
+  });
+  assert.equal(isBadMove(mateWalk), true);
+});
+
+test("isChessGameUrl validates live/play/game Chess.com URLs and rejects others", () => {
+  assert.equal(isChessGameUrl("https://www.chess.com/game/live/187406131304"), true);
+  assert.equal(isChessGameUrl("https://chess.com/live#g=123"), true);
+  assert.equal(isChessGameUrl("https://www.chess.com/play/online"), true);
+  assert.equal(isChessGameUrl("https://www.chess.com/home"), false);
+  assert.equal(isChessGameUrl("https://www.chess.com/puzzles/rated"), false);
+  assert.equal(isChessGameUrl("https://www.google.com/"), false);
+  assert.equal(isChessGameUrl(""), false);
+  assert.equal(isChessGameUrl("not-a-url"), false);
+});
+
+test("shouldStopRecordingForTab detects closed, navigated-away, and lost recording tabs", () => {
+  assert.deepEqual(shouldStopRecordingForTab({ tab: null }), { stop: true, reason: "tab_closed" });
+  assert.deepEqual(
+    shouldStopRecordingForTab({ tab: { url: "https://www.chess.com/home", status: "complete" } }),
+    { stop: true, reason: "navigated_away" }
+  );
+  assert.deepEqual(
+    shouldStopRecordingForTab({ tab: { url: "https://www.google.com/", status: "complete" } }),
+    { stop: true, reason: "navigated_away" }
+  );
+  // Non-Chess.com site where MV3 withholds tab.url
+  assert.deepEqual(
+    shouldStopRecordingForTab({ tab: { status: "complete" }, pingOk: false }),
+    { stop: true, reason: "tab_lost" }
+  );
+  // F5 refresh on game tab should NOT stop recording
+  assert.deepEqual(
+    shouldStopRecordingForTab({ tab: { url: "https://www.chess.com/game/live/123", status: "loading" } }),
+    { stop: false }
+  );
+  // Active healthy game tab
+  assert.deepEqual(
+    shouldStopRecordingForTab({ tab: { url: "https://www.chess.com/game/live/123", status: "complete" }, pingOk: true }),
+    { stop: false }
+  );
+  // Content script crashed / unloaded on game tab
+  assert.deepEqual(
+    shouldStopRecordingForTab({ tab: { url: "https://www.chess.com/game/live/123", status: "complete" }, pingOk: false }),
+    { stop: true, reason: "tab_lost" }
+  );
 });

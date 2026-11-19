@@ -1,4 +1,9 @@
+import { Chess } from "chess.js";
+
+const PIECE_VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+
 export function whiteScore(score, turn) {
+  if (!score) return 0;
   const value = score.type === "mate" ? Math.sign(score.value) * 100000 : score.value;
   return turn === "w" ? value : -value;
 }
@@ -20,14 +25,33 @@ export function classify(loss) {
 export function isBadMove(categoryOrEntry) {
   if (!categoryOrEntry) return false;
   const category = typeof categoryOrEntry === "string" ? categoryOrEntry : categoryOrEntry.category;
+  if (category) {
+    return category === "blunder" || category === "mistake" || category === "inaccuracy" || category === "miss";
+  }
   const loss = typeof categoryOrEntry === "object" ? categoryOrEntry.loss : null;
-  if (category === "blunder" || category === "mistake" || category === "inaccuracy" || category === "miss") {
-    return true;
-  }
-  if (typeof loss === "number" && loss >= 75) {
-    return true;
-  }
-  return false;
+  return typeof loss === "number" && loss >= 75;
+}
+
+export function winPercentFromCp(cp) {
+  return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+}
+
+export function moverWinPercent(score, turn) {
+  if (!score) return 50;
+  const whiteCp = whiteScore(score, score.turn || turn);
+  const moverCp = turn === "w" ? whiteCp : -whiteCp;
+  if (moverCp >= 99999) return 100;
+  if (moverCp <= -99999) return 0;
+  return winPercentFromCp(moverCp);
+}
+
+export function moveWinLoss(beforeScore, afterScore, turn) {
+  const beforeWin = moverWinPercent(beforeScore, turn);
+  const afterWin = moverWinPercent(
+    { ...afterScore, turn: afterScore?.turn || (turn === "w" ? "b" : "w") },
+    turn
+  );
+  return beforeWin - afterWin;
 }
 
 export function moveAccuracy(loss) {
@@ -36,16 +60,27 @@ export function moveAccuracy(loss) {
   return Math.max(0, Math.min(100, Math.round(raw * 10) / 10));
 }
 
+export function moveWinAccuracy(winLoss) {
+  if (typeof winLoss !== "number" || isNaN(winLoss) || winLoss <= 0.5) return 100;
+  const raw = 103.1668 * Math.exp(-0.04354 * winLoss) - 3.1669;
+  return Math.max(0, Math.min(100, Math.round(raw * 10) / 10));
+}
+
 export function playerAccuracy(entries, turn) {
-  const playerMoves = (entries || []).filter((e) => e.turn === turn && typeof e.loss === "number");
+  const playerMoves = (entries || []).filter((e) => e.turn === turn && (typeof e.winLoss === "number" || typeof e.loss === "number"));
   if (!playerMoves.length) return null;
-  const total = playerMoves.reduce((sum, e) => sum + moveAccuracy(e.loss), 0);
+  const total = playerMoves.reduce((sum, e) => {
+    if (e.category === "book") return sum + 100;
+    if (typeof e.winLoss === "number") return sum + moveWinAccuracy(e.winLoss);
+    return sum + moveAccuracy(e.loss);
+  }, 0);
   return Math.round((total / playerMoves.length) * 10) / 10;
 }
 
 export function adjacentMistakePly(currentPly, direction, entries) {
   if (!entries || !entries.length) return currentPly;
-  const step = direction >= 0 ? 1 : -1;
+  const isForward = direction === "next" || (typeof direction === "number" && direction >= 0);
+  const step = isForward ? 1 : -1;
   let target = currentPly + step;
   while (target >= 1 && target <= entries.length) {
     const entry = entries[target - 1];
@@ -57,23 +92,139 @@ export function adjacentMistakePly(currentPly, direction, entries) {
   return currentPly;
 }
 
-export function classifyPlayedMove({ beforeScore, afterScore, turn, actualSan = "", bestSan = "", checkmatedOpponent = false, legalMovesCount = null }) {
+export function isSoundSacrifice({
+  fenBefore,
+  playedMove,
+  beforeScore,
+  winLoss,
+  beforeWin,
+  afterWin,
+  turn
+}) {
+  if (!fenBefore || !playedMove) return false;
+  const movedVal = PIECE_VALUES[playedMove.piece] || 0;
+  if (movedVal < 3) return false;
+  const soundForWinning = winLoss <= 7.5 && afterWin >= 65.0;
+  const soundForEqual = winLoss <= 5.0 && afterWin >= 55.0;
+  if (!soundForWinning && !soundForEqual) return false;
+  if (beforeScore?.type === "mate") return false;
+  const beforeWhiteCp = whiteScore(beforeScore, beforeScore?.turn || turn);
+  const beforeMoverCp = turn === "w" ? beforeWhiteCp : -beforeWhiteCp;
+  if (beforeMoverCp >= 1000 || beforeWin < 35) return false;
+
+  const capturedVal = playedMove.captured ? (PIECE_VALUES[playedMove.captured] || 0) : 0;
+  if (movedVal - capturedVal < 2) return false;
+
+  try {
+    const board = new Chess(fenBefore);
+    const moveRes = board.move({ from: playedMove.from, to: playedMove.to, promotion: playedMove.promotion });
+    if (!moveRes) return false;
+
+    const oppCapturesOnDest = board.moves({ verbose: true }).filter((m) => m.to === moveRes.to && m.captured);
+    if (!oppCapturesOnDest.length) return false;
+
+    for (const oppCap of oppCapturesOnDest) {
+      const capBoard = new Chess(board.fen());
+      capBoard.move(oppCap);
+      const ourRecaptures = capBoard.moves({ verbose: true }).filter((m) => m.to === moveRes.to && m.captured);
+      const bestRecapGain = ourRecaptures.length
+        ? Math.max(...ourRecaptures.map((r) => PIECE_VALUES[r.captured] || 0))
+        : 0;
+      const netSac = movedVal - capturedVal - bestRecapGain;
+      if (netSac >= 2) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function classifyPlayedMove({
+  beforeScore,
+  afterScore,
+  secondBestScore = null,
+  fenBefore = null,
+  playedMove = null,
+  turn,
+  actualSan = "",
+  bestSan = "",
+  checkmatedOpponent = false,
+  legalMovesCount = null,
+  isBook = false,
+  prevEntry = null
+}) {
+  if (isBook) return { loss: 0, winLoss: 0, category: "book" };
   if (checkmatedOpponent) return { loss: -100000, category: "best" };
   const cleanActual = actualSan.replace(/[+#]$/, "");
   const cleanBest = bestSan.replace(/[+#]$/, "");
-  const sameMove = cleanActual && cleanBest && cleanActual === cleanBest;
+  const sameMove = Boolean(cleanActual && cleanBest && cleanActual === cleanBest);
 
-  // If the move played matches Stockfish's best move, or it was the only legal move available (forced)
-  if (sameMove || legalMovesCount === 1) {
-    return { loss: 0, category: "best" };
+  const beforeWin = moverWinPercent(beforeScore, turn);
+  const afterWin = moverWinPercent(
+    { ...afterScore, turn: afterScore?.turn || (turn === "w" ? "b" : "w") },
+    turn
+  );
+  const rawWinLoss = beforeWin - afterWin;
+  const winLoss = Math.max(0, Math.round(rawWinLoss * 10) / 10);
+  const loss = Math.round(moveLoss(beforeScore, afterScore, turn));
+
+  // If it was the only legal move available (forced)
+  if (legalMovesCount === 1) {
+    return { loss: 0, winLoss: 0, category: "best" };
   }
 
-  const loss = Math.round(moveLoss(beforeScore, afterScore, turn));
-  if (loss >= 300) return { loss, category: "blunder" };
-  if (loss >= 150) return { loss, category: "mistake" };
-  if (loss >= 75) return { loss, category: "inaccuracy" };
-  if (loss <= -100) return { loss, category: "excellent" };
-  return { loss, category: "good" };
+  // Brilliant: a sound piece sacrifice that maintains a strong/winning position
+  if (isSoundSacrifice({ fenBefore, playedMove, beforeScore, winLoss, beforeWin, afterWin, turn })) {
+    return { loss: Math.min(0, loss), winLoss: Math.min(winLoss, 2), category: "brilliant" };
+  }
+
+  // Check uniqueness gap between #1 engine move and #2 engine move (MultiPV=2)
+  const secondWin = secondBestScore ? moverWinPercent({ ...secondBestScore, turn: secondBestScore.turn || turn }, turn) : null;
+  const uniqueGap = secondWin !== null ? beforeWin - secondWin : 0;
+
+  // If the move played matches Stockfish's best move
+  if (sameMove) {
+    const prevWasError = prevEntry && ["mistake", "blunder", "miss"].includes(prevEntry.category);
+    const isImmediateRecapture = Boolean(
+      playedMove?.captured && prevEntry?.captured && prevEntry?.to && prevEntry.to === playedMove.to
+    );
+    // Chess.com-style "Great": only good move (not an obvious recapture), or punishing an opponent's error
+    if (
+      (!isImmediateRecapture && uniqueGap >= 10.0)
+      || (prevWasError && afterWin >= 60)
+      || (beforeWin >= 25 && beforeWin <= 65 && rawWinLoss <= -2)
+    ) {
+      return { loss: Math.min(0, loss), winLoss: 0, category: "excellent" };
+    }
+    return { loss: 0, winLoss: 0, category: "best" };
+  }
+
+  if (rawWinLoss <= -5 || loss <= -100) {
+    return { loss, winLoss: 0, category: "excellent" };
+  }
+
+  // Walking into a forced mate when you didn't already face one
+  const oppTurn = turn === "w" ? "b" : "w";
+  const afterWhiteCp = whiteScore(afterScore, afterScore?.turn || oppTurn);
+  const afterMoverCp = turn === "w" ? afterWhiteCp : -afterWhiteCp;
+  if (afterMoverCp <= -99999 && beforeScore?.type !== "mate") {
+    return { loss, winLoss: Math.max(winLoss, 15), category: beforeWin >= 15 ? "blunder" : "mistake" };
+  }
+
+  // Chess.com-style Expected Points (Win%) thresholds
+  if (winLoss < 5.5) {
+    return { loss, winLoss, category: "good" };
+  }
+
+  // Miss: had a clearly winning advantage / opponent blunder and threw it away below 60%
+  const prevWasBlunder = prevEntry && prevEntry.category === "blunder";
+  if ((beforeWin >= 75 && afterWin < 60 && winLoss >= 18.0) || (prevWasBlunder && winLoss >= 18.0 && beforeWin >= 75)) {
+    return { loss, winLoss, category: "miss" };
+  }
+
+  if (winLoss >= 22.0) return { loss, winLoss, category: "blunder" };
+  if (winLoss >= 12.0) return { loss, winLoss, category: "mistake" };
+  return { loss, winLoss, category: "inaccuracy" };
 }
 
 export function scoreFromInfo(line, turn) {
@@ -85,6 +236,7 @@ export function scoreFromInfo(line, turn) {
 export function moveMark(category, checkmate = false) {
   if (checkmate) return { icon: "♚", label: "checkmate" };
   switch (category) {
+    case "book": return { icon: "📖", label: "book" };
     case "blunder": return { icon: "‼", label: "blunder" };
     case "mistake": return { icon: "!", label: "mistake" };
     case "inaccuracy": return { icon: "?!", label: "inaccuracy" };

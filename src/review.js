@@ -2,6 +2,7 @@ import { Chess } from "chess.js";
 import { evaluationAtPly, formatEvaluation, formatEvaluationSwing, whiteAdvantageShare } from "./advantage.js";
 import { boardPoint, displaySquare } from "./board-view.js";
 import { adjacentMistakePly, adjacentPly, classifyPlayedMove, dispatchParallelTasks, isBadMove, moveMark, playerAccuracy, scoreFromInfo, whiteScore } from "./engine-logic.js";
+import { identifyOpening } from "./openings.js";
 import { detectGamePatterns, getHistoricalHabits, recordGamePatterns } from "./reflection.js";
 import { PIECE_THEMES, BOARD_THEMES } from "./piece-svgs.js";
 
@@ -15,6 +16,7 @@ const entries = [];
 const positions = [];
 let gameHistory = [];
 let pgn = "";
+let detectedOpening = null;
 let ready = false;
 let pgnValid = false;
 let gameLocked = false;
@@ -100,8 +102,11 @@ chrome.storage.onChanged.addListener((changes, area) => {
     errorMessage.hidden = true;
   } else {
     $("#coach-privacy").textContent = "Built-in notes stay on this device. Optional AI is off until enabled in the extension settings.";
+    $("#pgn-display").disabled = false;
+    $("#coach-question").disabled = false;
     $("#move-sounds").disabled = false;
     $("#flip-board").disabled = false;
+    initialize().catch(() => {});
   }
   applyGate();
 });
@@ -149,6 +154,7 @@ class UciEngine {
     const uci = this.waitFor((line) => line === "uciok");
     this.worker.postMessage("uci");
     await uci;
+    this.worker.postMessage("setoption name MultiPV value 2");
     const ready = this.waitFor((line) => line === "readyok");
     this.worker.postMessage("isready");
     await ready;
@@ -157,7 +163,9 @@ class UciEngine {
   analyze(fen, depth = 10) {
     return new Promise((resolve, reject) => {
       let latestScore = null;
+      let secondScore = null;
       let latestPv = [];
+      const turn = fen.split(" ")[1];
       const timeout = setTimeout(() => {
         this.waiter = null;
         reject(new Error("Stockfish analysis timed out. Try a shorter game."));
@@ -169,10 +177,18 @@ class UciEngine {
           reject(error);
           return;
         }
-        if (line.startsWith("info ")) {
-          latestScore = scoreFromInfo(line, fen.split(" ")[1]);
-          const pv = line.match(/\bpv\s+(.+)$/);
-          if (pv) latestPv = pv[1].trim().split(/\s+/).filter(Boolean);
+        if (line.startsWith("info ") && line.includes(" score ")) {
+          const mpvMatch = line.match(/\bmultipv (\d+)/);
+          const mpv = mpvMatch ? Number(mpvMatch[1]) : 1;
+          const isBound = /\b(lowerbound|upperbound)\b/.test(line);
+          const sc = scoreFromInfo(line, turn);
+          if (mpv === 1) {
+            if (sc && (!isBound || !latestScore)) latestScore = sc;
+            const pv = line.match(/\bpv\s+(.+)$/);
+            if (pv && (!isBound || !latestPv.length)) latestPv = pv[1].trim().split(/\s+/).filter(Boolean);
+          } else if (mpv === 2 && sc && (!isBound || !secondScore)) {
+            secondScore = sc;
+          }
         }
         if (line.startsWith("bestmove ")) {
           clearTimeout(timeout);
@@ -181,7 +197,7 @@ class UciEngine {
             reject(new Error("Stockfish returned no evaluation for a position."));
             return;
           }
-          resolve({ score: latestScore, bestmove: line.split(/\s+/)[1], pv: latestPv });
+          resolve({ score: latestScore, secondScore, bestmove: line.split(/\s+/)[1], pv: latestPv });
         }
       };
       this.worker.postMessage(`position fen ${fen}`);
@@ -295,6 +311,17 @@ function humanNote(entry) {
     return note;
   }
 
+  if (entry.category === "book") {
+    return `${move} is a standard opening book move${detectedOpening ? ` (${detectedOpening.name})` : ""}.`;
+  }
+
+  if (entry.category === "miss") {
+    let note = `${move} missed a strong tactical chance`;
+    if (best) note += ` — ${best} would have pressed the advantage.`;
+    else note += ".";
+    return note;
+  }
+
   if (entry.category === "excellent" || entry.category === "great") {
     return `${move} was a great move that maintained strong pressure and protected your position.`;
   }
@@ -312,6 +339,7 @@ function humanNote(entry) {
 
 function bestMoveReason(entry) {
   if (entry.checkmate) return `${entry.actualSan} delivers checkmate.`;
+  if (entry.category === "book") return `${entry.actualSan} follows established opening theory.`;
   if (!entry.bestSan) return "Stockfish did not return an alternative for this position.";
   const actual = entry.actualSan.replace(/[+#]$/, "");
   const best = entry.bestSan.replace(/[+#]$/, "");
@@ -320,7 +348,7 @@ function bestMoveReason(entry) {
   const pawnLoss = typeof entry.loss === "number" && entry.loss > 0 ? (entry.loss / 100).toFixed(1) : null;
   const consequence = entry.consequenceLine && entry.consequenceLine.length > 0 ? entry.consequenceLine.slice(0, 3).join(" ") : null;
 
-  if (entry.loss >= 75) {
+  if (isBadMove(entry)) {
     let reason = `Stockfish preferred ${entry.bestSan}`;
     if (pawnLoss) reason += ` (avoiding ${pawnLoss} pawns of lost value).`;
     else reason += ".";
@@ -339,7 +367,7 @@ function tacticalExplanation(entry) {
   const parts = [humanNote(entry), bestMoveReason(entry)];
   if (bestLine && bestLine !== entry.actualSan) parts.push(`Better plan: ${bestLine}.`);
   if (consequenceLine) parts.push(`After ${entry.actualSan}, Stockfish’s concrete reply is: ${consequenceLine}.`);
-  if (!consequenceLine && entry.loss >= 75) parts.push("The local engine did not return a full reply line, so this review can show the evaluation swing but not responsibly invent a tactic.");
+  if (!consequenceLine && isBadMove(entry)) parts.push("The local engine did not return a full reply line, so this review can show the evaluation swing but not responsibly invent a tactic.");
   return parts.join(" ");
 }
 
@@ -557,8 +585,8 @@ function renderBoard() {
       prevMistakeBtn.disabled = true;
       nextMistakeBtn.disabled = true;
     } else {
-      prevMistakeBtn.disabled = adjacentMistakePly(selectedPly, "prev", entries) == null;
-      nextMistakeBtn.disabled = adjacentMistakePly(selectedPly, "next", entries) == null;
+      prevMistakeBtn.disabled = adjacentMistakePly(selectedPly, "prev", entries) === selectedPly;
+      nextMistakeBtn.disabled = adjacentMistakePly(selectedPly, "next", entries) === selectedPly;
     }
   }
 
@@ -946,7 +974,17 @@ async function analyzeWhatIfPosition(previous = null, played = null) {
     const result = await engine.analyze(fen, 12);
     if (request !== whatIfRequest || !whatIfGame || whatIfGame.fen() !== fen) return;
     const rating = previous?.result && played
-      ? classifyPlayedMove({ beforeScore: previous.result.score, afterScore: result.score, turn: played.color, actualSan: played.san, bestSan: uciToSan(previous.fen, previous.result.bestmove), checkmatedOpponent: whatIfGame.isCheckmate() })
+      ? classifyPlayedMove({
+          beforeScore: previous.result.score,
+          afterScore: result.score,
+          secondBestScore: previous.result.secondScore || null,
+          fenBefore: previous.fen,
+          playedMove: played,
+          turn: played.color,
+          actualSan: played.san,
+          bestSan: uciToSan(previous.fen, previous.result.bestmove),
+          checkmatedOpponent: whatIfGame.isCheckmate()
+        })
       : null;
     whatIfBaseline = { fen, result };
     if (played) {
@@ -1055,6 +1093,7 @@ function renderMoveList(analysis) {
 }
 
 let selectedReflectionSide = "w";
+let patternsRecordedForGame = false;
 
 async function renderReflection(analysis, forcedSide = null) {
   const section = $("#reflection-section");
@@ -1079,7 +1118,10 @@ async function renderReflection(analysis, forcedSide = null) {
 
   const headers = extractPgnHeaders(pgn);
   const patterns = detectGamePatterns(analysis, gameHistory, { focusSide: selectedReflectionSide, pgnHeaders: headers });
-  await recordGamePatterns(patterns);
+  if (!patternsRecordedForGame) {
+    patternsRecordedForGame = true;
+    await recordGamePatterns(patterns);
+  }
   const habits = await getHistoricalHabits();
 
   if (habits && habits.length > 0) {
@@ -1156,7 +1198,9 @@ async function renderReflection(analysis, forcedSide = null) {
 }
 
 function renderFindings(analysis) {
-  const notable = analysis.filter((entry) => ["blunder", "mistake", "inaccuracy", "excellent", "best"].includes(entry.category)).sort((a, b) => b.loss - a.loss);
+  const notable = analysis
+    .filter((entry) => ["brilliant", "blunder", "mistake", "miss", "inaccuracy", "excellent", "best"].includes(entry.category))
+    .sort((a, b) => (b.winLoss ?? b.loss ?? 0) - (a.winLoss ?? a.loss ?? 0));
   const chosen = notable.slice(0, 16).sort((a, b) => a.ply - b.ply);
   $("#finding-count").textContent = `${analysis.length} moves reviewed · ${notable.length} noteworthy`;
   if (!chosen.length) {
@@ -1194,8 +1238,10 @@ function renderFindings(analysis) {
     const title = document.createElement("p");
     title.className = "finding-title";
     title.textContent = entry.checkmate ? "Checkmate" : ({
+      brilliant: "Brilliant move",
       best: "Engine’s top choice",
       excellent: "Great move",
+      miss: "Missed chance",
       inaccuracy: "An inaccuracy",
       mistake: "A mistake",
       blunder: "A blunder"
@@ -1235,17 +1281,17 @@ function renderMoveSummary(analysis) {
   const blackMoves = analysis.filter((entry) => entry.turn === "b");
 
   const countCat = (moves, cat) => moves.filter((e) => e.category === cat).length;
-  const countMissed = (moves) => moves.filter((e) => ["inaccuracy", "mistake", "blunder"].includes(e.category)).length;
 
   const rows = [
-    { label: "Brilliant", icon: "✧", cat: "brilliant", white: "—", black: "—" },
+    { label: "Brilliant", icon: "✧", cat: "brilliant", white: countCat(whiteMoves, "brilliant"), black: countCat(blackMoves, "brilliant") },
     { label: "Great", icon: "✦", cat: "excellent", white: countCat(whiteMoves, "excellent"), black: countCat(blackMoves, "excellent") },
     { label: "Best", icon: "✓", cat: "best", white: countCat(whiteMoves, "best"), black: countCat(blackMoves, "best") },
+    { label: "Book", icon: "📖", cat: "book", white: countCat(whiteMoves, "book"), black: countCat(blackMoves, "book") },
     { label: "Good", icon: "·", cat: "good", white: countCat(whiteMoves, "good"), black: countCat(blackMoves, "good") },
     { label: "Inaccuracies", icon: "?!", cat: "inaccuracy", white: countCat(whiteMoves, "inaccuracy"), black: countCat(blackMoves, "inaccuracy") },
     { label: "Mistakes", icon: "!", cat: "mistake", white: countCat(whiteMoves, "mistake"), black: countCat(blackMoves, "mistake") },
     { label: "Blunders", icon: "‼", cat: "blunder", white: countCat(whiteMoves, "blunder"), black: countCat(blackMoves, "blunder") },
-    { label: "Misses", icon: "×", cat: "miss", white: countMissed(whiteMoves), black: countMissed(blackMoves) }
+    { label: "Misses", icon: "×", cat: "miss", white: countCat(whiteMoves, "miss"), black: countCat(blackMoves, "miss") }
   ];
 
   const table = document.createElement("div");
@@ -1289,7 +1335,7 @@ function renderMoveSummary(analysis) {
 
   const note = document.createElement("p");
   note.className = "summary-note";
-  note.textContent = "Accuracy is computed on standard logarithmic centipawn loss (CAPS). Misses include inaccuracies, mistakes, and blunders.";
+  note.textContent = "Accuracy uses Win% (Expected Points) so winning positions aren't over-penalized. Opening book moves count as 100%.";
 
   summary.replaceChildren(table, note);
   summary.hidden = false;
@@ -1483,15 +1529,22 @@ async function analyzeGame() {
     const replayGame = new Chess();
     const result = [];
     const limit = checkmatePly !== null ? checkmatePly : history.length;
+    const headers = extractPgnHeaders(pgn);
+    detectedOpening = identifyOpening(history.slice(0, limit).map((m) => m.san), headers);
+    const bookPlies = detectedOpening ? detectedOpening.bookPlies : 0;
+
     for (let index = 0; index < limit; index += 1) {
       const playedMove = history[index];
       const fen = replayGame.fen();
       const turn = replayGame.turn();
+      const legalMovesCount = replayGame.moves().length;
       const before = evaluations[index];
       const bestSan = uciToSan(fen, before.bestmove);
       const bestLine = uciLineToSan(fen, before.pv);
       const actual = replayGame.move({ from: playedMove.from, to: playedMove.to, promotion: playedMove.promotion });
       const checkmate = replayGame.isCheckmate();
+      const isBook = !checkmate && (index + 1) <= bookPlies;
+      const prevEntry = index > 0 ? result[index - 1] : null;
       if (checkmate) {
         const classification = classifyPlayedMove({
           beforeScore: before.score,
@@ -1517,18 +1570,24 @@ async function analyzeGame() {
         break;
       }
       const after = evaluations[index + 1];
-      const legalMovesCount = replayGame.moves().length;
-      const { loss, category } = classifyPlayedMove({
+      const { loss, winLoss, category } = classifyPlayedMove({
         beforeScore: before.score,
         afterScore: after.score,
+        secondBestScore: before.secondScore || null,
+        fenBefore: fen,
+        playedMove: actual,
         turn,
         actualSan: actual.san,
         bestSan,
-        legalMovesCount
+        legalMovesCount,
+        isBook,
+        prevEntry
       });
       result.push({
         ply: index + 1,
         turn,
+        to: actual.to,
+        captured: actual.captured || null,
         actualSan: actual.san,
         bestSan,
         bestMove: before.bestmove,
@@ -1536,6 +1595,7 @@ async function analyzeGame() {
         bestPv: before.pv || [],
         consequenceLine: uciLineToSan(replayGame.fen(), after.pv),
         loss: Math.round(loss),
+        winLoss,
         category,
         checkmate: false,
         beforeScore: before.score,
@@ -1553,6 +1613,7 @@ async function analyzeGame() {
     }
     renderMoveList(result);
     renderFindings(result);
+    patternsRecordedForGame = false;
     await renderReflection(result);
     ready = true;
     renderMoveSummary(result);
@@ -1582,7 +1643,11 @@ async function analyzeGame() {
 }
 
 async function ensureUnlocked() {
+  if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+    await chrome.runtime.sendMessage({ type: "VALIDATE_RECORDING" }).catch(() => {});
+  }
   const state = await chrome.storage.local.get(["recording"]);
+  if (!state.recording) gameLocked = false;
   if (state.recording || gameLocked) throw new Error("Analysis is locked until the active game ends.");
 }
 
@@ -1611,29 +1676,31 @@ async function askCoach(question, focusEntry = null) {
   if (!ready) throw new Error("Run Stockfish analysis before asking the coach.");
   const settings = await chrome.storage.local.get(["aiEnabled", "aiKey", "aiModel", "aiProvider"]);
   if (!settings.aiEnabled || !settings.aiKey) {
+    const selectedDepth = Number($("#engine-depth-select")?.value) || 12;
     if (focusEntry) {
-      if (focusEntry.category === "best") return `${moveNumber(focusEntry)} matches Stockfish’s top choice at depth 10. The engine confirms the move, but it can’t know the thought behind it.`;
-        return tacticalExplanation(focusEntry);
+      if (focusEntry.category === "best") return `${moveNumber(focusEntry)} matches Stockfish’s top choice at depth ${selectedDepth}. The engine confirms the move, but it can’t know the thought behind it.`;
+      return tacticalExplanation(focusEntry);
     }
     const moveNumberMatch = question.match(/\b(\d+)\s*\.{1,3}/);
     const requestedNumber = moveNumberMatch ? Number(moveNumberMatch[1]) : null;
     const requestsBlack = Boolean(question.match(/\b\d+\s*\.{2,3}/));
-    const key = entries
-      .filter((entry) => entry.category)
-      .find((entry) => requestedNumber === null
-        || (Math.ceil(entry.ply / 2) === requestedNumber && (!requestsBlack || entry.turn === "b")))
-      || entries.filter((entry) => entry.category).sort((a, b) => b.loss - a.loss)[0];
+    const worstBad = entries
+      .filter((entry) => isBadMove(entry))
+      .sort((a, b) => (b.winLoss ?? b.loss ?? 0) - (a.winLoss ?? a.loss ?? 0))[0];
+    const key = requestedNumber !== null
+      ? entries.find((entry) => Math.ceil(entry.ply / 2) === requestedNumber && (!requestsBlack || entry.turn === "b")) || worstBad
+      : worstBad;
     return key
-      ? humanNote(key)
+      ? tacticalExplanation(key)
       : "No major engine swing stood out in this game. Enable AI in the extension settings for a free-form discussion of your plans.";
   }
   if (!ready) throw new Error("Run Stockfish analysis before asking the AI coach.");
 
-  $("#coach-privacy").textContent = "You asked for AI coaching: this completed PGN and its engine findings are being sent to OpenAI.";
+  const google = settings.aiProvider === "google" || (!settings.aiProvider && /^AIzaSy/.test(settings.aiKey || ""));
+  $("#coach-privacy").textContent = `You asked for AI coaching: this completed PGN and its engine findings are being sent to ${google ? "Google Gemini" : "OpenAI"}.`;
   aiRequestController = new AbortController();
   const prompt = `Question: ${question}\n\nCompleted game and engine findings:\n${JSON.stringify(aiContext(focusEntry))}`;
   const system = "You are a kind chess coach. This is a completed game only. For a weak move, name the concrete opponent reply from consequenceLine and explain the immediate threat; contrast it with bestLine. Do not invent lines not supplied.";
-  const google = settings.aiProvider === "google";
   const model = settings.aiModel || (google ? "gemini-2.0-flash" : "gpt-4o-mini");
   const response = await fetch(google
     ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(settings.aiKey)}`
@@ -1650,7 +1717,7 @@ async function askCoach(question, focusEntry = null) {
   });
   if (!response.ok) {
     const details = await response.json().catch(() => ({}));
-    throw new Error(details.error?.message || `OpenAI returned ${response.status}. Check the key and model in extension settings.`);
+    throw new Error(details.error?.message || `${google ? "Google Gemini" : "OpenAI"} returned ${response.status}. Check the key and model in extension settings.`);
   }
   const data = await response.json();
   return google ? (data.candidates?.[0]?.content?.parts?.map((part) => part.text || "").join("") || "The coach did not return a reply.") : (data.choices?.[0]?.message?.content || "The coach did not return a reply.");
@@ -1688,6 +1755,17 @@ function renderMatchBanner(headers = {}) {
   if (bEloEl) bEloEl.textContent = blackElo;
   if (dateEl) dateEl.textContent = date && date !== "????.??.??" ? date : "";
 
+  const openingEl = $("#match-opening");
+  if (openingEl) {
+    if (detectedOpening) {
+      openingEl.textContent = `📖 ${detectedOpening.eco ? `${detectedOpening.eco} · ` : ""}${detectedOpening.name}`;
+      openingEl.title = openingEl.textContent;
+      openingEl.hidden = false;
+    } else {
+      openingEl.hidden = true;
+    }
+  }
+
   const badge = $("#match-result-badge");
   if (badge) {
     badge.className = "result-badge";
@@ -1717,8 +1795,11 @@ function applyBoardTheme(themeKey) {
 }
 
 async function initialize() {
+  if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+    await chrome.runtime.sendMessage({ type: "VALIDATE_RECORDING" }).catch(() => {});
+  }
   const state = await chrome.storage.local.get([
-    "reviewPgn", "recording", "moveSounds", "aiEnabled", "aiKey", "aiModel", "analysisDepth",
+    "reviewPgn", "recording", "moveSounds", "aiEnabled", "aiKey", "aiModel", "aiProvider", "analysisDepth",
     "boardPieceTheme", "boardColorTheme"
   ]);
   pgn = state.reviewPgn || "";
@@ -1727,7 +1808,9 @@ async function initialize() {
   $("#move-sounds").checked = moveSoundsEnabled;
   $("#review-ai-enabled").checked = Boolean(state.aiEnabled);
   $("#review-ai-key").value = state.aiKey || "";
-  $("#review-ai-model").value = state.aiModel || "gpt-4o-mini";
+  const providerSelect = $("#review-ai-provider");
+  if (providerSelect) providerSelect.value = state.aiProvider || "google";
+  $("#review-ai-model").value = state.aiModel || (state.aiProvider === "openai" ? "gpt-4o-mini" : "gemini-2.0-flash");
   if (state.analysisDepth) {
     const depthSelect = $("#engine-depth-select");
     if (depthSelect) depthSelect.value = String(state.analysisDepth);
@@ -1753,10 +1836,13 @@ async function initialize() {
     return;
   }
   try {
+    errorMessage.hidden = true;
     const game = new Chess();
     game.loadPgn(pgn);
     gameHistory = game.history({ verbose: true });
     if (!gameHistory.length) throw new Error("No moves");
+    const headers = extractPgnHeaders(pgn);
+    detectedOpening = identifyOpening(gameHistory.map((m) => m.san), headers);
     positions.splice(0, positions.length, new Chess().fen());
     const replay = new Chess();
     for (const move of gameHistory) {
@@ -1764,11 +1850,13 @@ async function initialize() {
       positions.push(replay.fen());
     }
     selectedPly = gameHistory.length;
-    renderMatchBanner(extractPgnHeaders(pgn));
+    renderMatchBanner(headers);
     renderBoard();
     pgnValid = true;
     renderSelectedMovePanel();
-    $("#review-summary").textContent = `${gameHistory.length} half-moves ready for local Stockfish review.`;
+    $("#review-summary").textContent = detectedOpening
+      ? `${gameHistory.length} half-moves ready · ${detectedOpening.eco ? `${detectedOpening.eco} ` : ""}${detectedOpening.name}`
+      : `${gameHistory.length} half-moves ready for local Stockfish review.`;
     if (gameLocked) {
       $("#coach-privacy").textContent = "A game is in progress. Analysis and coaching are locked until its result is confirmed.";
       findingsElement.textContent = "Review is locked while a game is being recorded. Aftermove stays silent until the result.";
@@ -1892,19 +1980,99 @@ $("#coach-form").addEventListener("submit", async (event) => {
   }
 });
 
+const reviewProviderSelect = $("#review-ai-provider");
+if (reviewProviderSelect) {
+  reviewProviderSelect.addEventListener("change", (event) => {
+    const isGoogle = event.currentTarget.value === "google";
+    const modelInput = $("#review-ai-model");
+    if (!modelInput.value || modelInput.value === "gpt-4o-mini" || modelInput.value === "gemini-2.0-flash") {
+      modelInput.value = isGoogle ? "gemini-2.0-flash" : "gpt-4o-mini";
+    }
+  });
+}
+
 $("#review-ai-key").addEventListener("input", (event) => {
-  if (event.currentTarget.value.trim()) $("#review-ai-enabled").checked = true;
+  const val = event.currentTarget.value.trim();
+  if (val) {
+    $("#review-ai-enabled").checked = true;
+    if (val.startsWith("AIzaSy") && reviewProviderSelect) {
+      reviewProviderSelect.value = "google";
+      const modelInput = $("#review-ai-model");
+      if (!modelInput.value || modelInput.value === "gpt-4o-mini") modelInput.value = "gemini-2.0-flash";
+    } else if (val.startsWith("sk-") && reviewProviderSelect) {
+      reviewProviderSelect.value = "openai";
+      const modelInput = $("#review-ai-model");
+      if (!modelInput.value || modelInput.value === "gemini-2.0-flash") modelInput.value = "gpt-4o-mini";
+    }
+  }
 });
 
 $("#review-save-ai").addEventListener("click", async () => {
   const key = $("#review-ai-key").value.trim();
+  const provider = $("#review-ai-provider") ? $("#review-ai-provider").value : "google";
+  const defaultModel = provider === "google" ? "gemini-2.0-flash" : "gpt-4o-mini";
   await chrome.storage.local.set({
     aiEnabled: $("#review-ai-enabled").checked && Boolean(key),
+    aiProvider: provider,
     aiKey: key,
-    aiModel: $("#review-ai-model").value.trim() || "gpt-4o-mini"
+    aiModel: $("#review-ai-model").value.trim() || defaultModel
   });
   await updateCoachSettingsStatus();
 });
+
+const dropOverlay = $("#review-drop-overlay");
+if (dropOverlay) {
+  let dragCounter = 0;
+  const hasFileDrag = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+
+  document.addEventListener("dragenter", (e) => {
+    if (!hasFileDrag(e)) return;
+    e.preventDefault();
+    dragCounter += 1;
+    dropOverlay.hidden = false;
+  });
+
+  document.addEventListener("dragover", (e) => {
+    if (!hasFileDrag(e)) return;
+    e.preventDefault();
+  });
+
+  document.addEventListener("dragleave", (e) => {
+    if (!hasFileDrag(e)) return;
+    dragCounter = Math.max(0, dragCounter - 1);
+    if (dragCounter === 0) dropOverlay.hidden = true;
+  });
+
+  document.addEventListener("drop", async (e) => {
+    if (!hasFileDrag(e)) return;
+    e.preventDefault();
+    dragCounter = 0;
+    dropOverlay.hidden = true;
+    const file = e.dataTransfer?.files?.[0];
+    if (!file || gameLocked || analysisRunning) return;
+    try {
+      const text = (await file.text()).trim();
+      if (!text) throw new Error("The dropped file is empty.");
+      if (typeof exitWhatIf === "function") exitWhatIf();
+      entries.splice(0);
+      ready = false;
+      pgnValid = false;
+      detectedOpening = null;
+      patternsRecordedForGame = false;
+      $("#move-summary").hidden = true;
+      $("#move-list").replaceChildren();
+      $("#reflection-section").hidden = true;
+      $("#coach-answer").textContent = "";
+      findingsElement.innerHTML = '<p class="empty-state">The engine is ready when you are. Analysis begins only on this completed-game screen.</p>';
+      analyzeButton.textContent = "Analyze with Stockfish";
+      await chrome.storage.local.set({ reviewPgn: text });
+      await initialize();
+    } catch (err) {
+      errorMessage.textContent = `Could not load ${file.name}: ${err.message}`;
+      errorMessage.hidden = false;
+    }
+  });
+}
 
 initialize().catch((error) => {
   errorMessage.textContent = `Could not open this game: ${error.message}`;

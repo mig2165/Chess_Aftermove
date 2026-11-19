@@ -588,7 +588,7 @@ import { terminalResultFromTexts } from "./src/terminal-result.js";
     document.documentElement.appendChild(host);
   }
 
-  async function finalizeGame(result) {
+  async function finalizeGame(result, autoOpen = false) {
     if (finalizing) return true;
     finalizing = true;
     active = false;
@@ -626,11 +626,13 @@ import { terminalResultFromTexts } from "./src/terminal-result.js";
       pgn = makePgn(result || "*");
     }
 
-    // Save game state without forcing open a new tab immediately
-    chrome.runtime.sendMessage({ type: "GAME_CAPTURED", pgn, autoOpen: false });
+    // Save game state; only auto-open review tab when explicitly requested (e.g. popup Check for game end)
+    chrome.runtime.sendMessage({ type: "GAME_CAPTURED", pgn, autoOpen });
 
-    // Show sleek in-page popup prompt over the chessboard
-    showGameEndPrompt(pgn);
+    if (!autoOpen) {
+      // Show sleek in-page popup prompt over the chessboard
+      showGameEndPrompt(pgn);
+    }
     return true;
   }
 
@@ -723,6 +725,11 @@ import { terminalResultFromTexts } from "./src/terminal-result.js";
   }
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message?.type === "PING_RECORDING") {
+      sendResponse({ ok: true, active });
+      return false;
+    }
+
     if (message?.type === "START_RECORDING") {
       if (active) {
         sendResponse({ ok: true });
@@ -742,18 +749,19 @@ import { terminalResultFromTexts } from "./src/terminal-result.js";
 
     if (message?.type === "CHECK_GAME_END") {
       captureMoves();
+      const shouldOpen = Boolean(message.autoOpen);
       (async () => {
         // 1. Board state end (checkmate, stalemate, repetition, etc.)
         const localEnd = game && game.history().length ? localGameEndResult(game) : null;
         if (localEnd?.result) {
-          await finalizeGame(localEnd.result);
+          await finalizeGame(localEnd.result, shouldOpen);
           return { ok: true };
         }
 
         // 2. DOM terminal result (game-over modal, post-game buttons, outcome badge)
         const domResult = terminalResult();
         if (domResult) {
-          await finalizeGame(domResult);
+          await finalizeGame(domResult, shouldOpen);
           return { ok: true };
         }
 
@@ -763,7 +771,7 @@ import { terminalResultFromTexts } from "./src/terminal-result.js";
           try {
             const callbackPgn = await fetchCallbackGamePgn(gameId);
             if (callbackPgn && !callbackPgn.includes('[Result "*"]')) {
-              await finalizeGame("*");
+              await finalizeGame("*", shouldOpen);
               return { ok: true };
             }
           } catch {}
@@ -776,7 +784,7 @@ import { terminalResultFromTexts } from "./src/terminal-result.js";
           if (user) {
             const officialPgn = await fetchRecentOfficialPgn(user, gameId);
             if (officialPgn && !officialPgn.includes('[Result "*"]')) {
-              await finalizeGame("*");
+              await finalizeGame("*", shouldOpen);
               return { ok: true };
             }
           }

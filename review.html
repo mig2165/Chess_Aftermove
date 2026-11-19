@@ -7,6 +7,9 @@
     <link rel="stylesheet" href="review.css">
   </head>
   <body>
+    <div id="review-drop-overlay" class="review-drop-overlay" hidden>
+      <div class="review-drop-box">Drop a <strong>.pgn</strong> file to load &amp; review it</div>
+    </div>
     <main class="review-shell">
       <header class="review-header">
         <a class="wordmark" href="popup.html"><span>A</span> AFTERMOVE</a>
@@ -46,6 +49,7 @@
         </div>
         <div class="match-vs">
           <span id="match-result-badge" class="result-badge">VS</span>
+          <span id="match-opening" class="match-opening" hidden></span>
           <span id="match-date" class="match-date"></span>
         </div>
         <div class="match-player black-player">
@@ -83,7 +87,8 @@
             <li><b>· OK</b><span>holds the position</span></li>
             <li><b class="rating-good">✦ Great</b><span>noticeably improves the position</span></li>
             <li><b class="rating-good">✓ Best</b><span>Stockfish’s top move</span></li>
-            <li><b class="rating-brilliant">✧ Brilliant</b><span>exceptional sacrifice; not auto-rated yet</span></li>
+            <li><b class="rating-book">📖 Book</b><span>standard opening theory</span></li>
+            <li><b class="rating-brilliant">✧ Brilliant</b><span>sound piece sacrifice</span></li>
           </ul>
         </section>
         <div class="replay-layout">
@@ -201,10 +206,15 @@
         <p id="coach-privacy" class="privacy-note">Built-in notes stay on this device. Optional AI is off until enabled in the extension settings.</p>
         <details class="review-ai-settings">
           <summary>AI coach settings</summary>
-          <p>Use your OpenAI API key only for questions about completed games. It stays in this browser profile.</p>
+          <p>Use your OpenAI or Google Gemini API key for questions about completed games. It stays in this browser profile.</p>
           <label class="checkbox-row"><input id="review-ai-enabled" type="checkbox"> <span>Enable AI coach</span></label>
+          <label class="field-label" for="review-ai-provider">Provider</label>
+          <select id="review-ai-provider" class="settings-input">
+            <option value="google">Google AI Studio (Gemini)</option>
+            <option value="openai">OpenAI API</option>
+          </select>
           <label class="field-label" for="review-ai-model">Model</label>
-          <input id="review-ai-model" class="settings-input" placeholder="gpt-4o-mini">
+          <input id="review-ai-model" class="settings-input" placeholder="gemini-2.0-flash / gpt-4o-mini">
           <label class="field-label" for="review-ai-key">API key</label>
           <input id="review-ai-key" class="settings-input" type="password" autocomplete="off" placeholder="Paste your API key">
           <button id="review-save-ai" class="review-save-ai" type="button">Save AI settings</button>

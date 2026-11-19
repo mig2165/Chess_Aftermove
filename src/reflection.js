@@ -28,24 +28,28 @@ export function detectGamePatterns(entries, history, options = {}) {
 
   const patternsFound = [];
 
-  // Track castling per side from history
+  // Track castling per side from history, including the ply it happened
   let whiteCastledSide = null; // 'k' or 'q'
+  let whiteCastledPly = Infinity;
   let blackCastledSide = null;
-  for (const m of history || []) {
+  let blackCastledPly = Infinity;
+  (history || []).forEach((m, index) => {
+    const ply = index + 1;
     if (m.color === "w") {
-      if (m.san === "O-O") whiteCastledSide = "k";
-      else if (m.san === "O-O-O") whiteCastledSide = "q";
+      if (m.san === "O-O" && !whiteCastledSide) { whiteCastledSide = "k"; whiteCastledPly = ply; }
+      else if (m.san === "O-O-O" && !whiteCastledSide) { whiteCastledSide = "q"; whiteCastledPly = ply; }
     } else {
-      if (m.san === "O-O") blackCastledSide = "k";
-      else if (m.san === "O-O-O") blackCastledSide = "q";
+      if (m.san === "O-O" && !blackCastledSide) { blackCastledSide = "k"; blackCastledPly = ply; }
+      else if (m.san === "O-O-O" && !blackCastledSide) { blackCastledSide = "q"; blackCastledPly = ply; }
     }
-  }
+  });
 
   // 1. Weakening King Shield Pawns
-  // Must actually be a pawn push in front of the castled king on the side they castled!
+  // Must actually be a pawn push in front of the castled king AFTER castling!
   const kingPawnMistakes = mistakes.filter((m) => {
     const castled = m.turn === "w" ? whiteCastledSide : blackCastledSide;
-    if (!castled) return false; // Haven't castled, so not a shield pawn weakening
+    const castledPly = m.turn === "w" ? whiteCastledPly : blackCastledPly;
+    if (!castled || m.ply <= castledPly) return false;
 
     const san = m.actualSan;
     const isPawnMove = /^[a-h][1-8]/.test(san);

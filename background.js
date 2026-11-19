@@ -1,4 +1,110 @@
+import { isChessGameUrl, shouldStopRecordingForTab } from "./src/recording-guard.js";
+
+async function clearStaleRecording(reason, state, { openPending = true } = {}) {
+  if (state?.recordingTabId != null && reason !== "tab_closed") {
+    try {
+      await chrome.tabs.sendMessage(state.recordingTabId, { type: "STOP_RECORDING" });
+    } catch {
+      // Tab may already be gone or running a non-game page
+    }
+  }
+  await chrome.storage.local.set({
+    recording: false,
+    recordingTabId: null,
+    lastRecordingStoppedAt: Date.now(),
+    lastRecordingStopReason: reason,
+    ...(state?.pendingReviewPgn ? { reviewPgn: state.pendingReviewPgn } : {})
+  });
+  if (state?.pendingReviewPgn) {
+    await chrome.storage.local.remove(["pendingReviewPgn", "pendingReviewFileName"]);
+    if (openPending) {
+      await chrome.tabs.create({ url: chrome.runtime.getURL("review.html") });
+    }
+  } else {
+    await chrome.storage.local.remove(["pendingReviewFileName"]);
+  }
+}
+
+async function validateActiveRecording({ openPending = false } = {}) {
+  const state = await chrome.storage.local.get(["recording", "recordingTabId", "pendingReviewPgn"]);
+  if (!state.recording) {
+    return { ok: true, recording: false, cleared: false };
+  }
+  if (state.recordingTabId == null) {
+    await clearStaleRecording("tab_lost", state, { openPending });
+    return { ok: true, recording: false, cleared: true, reason: "tab_lost" };
+  }
+
+  let tab = null;
+  try {
+    tab = await chrome.tabs.get(state.recordingTabId);
+  } catch {
+    await clearStaleRecording("tab_closed", state, { openPending });
+    return { ok: true, recording: false, cleared: true, reason: "tab_closed" };
+  }
+
+  const initialVerdict = shouldStopRecordingForTab({ tab, pingOk: null });
+  if (initialVerdict.stop) {
+    await clearStaleRecording(initialVerdict.reason, state, { openPending });
+    return { ok: true, recording: false, cleared: true, reason: initialVerdict.reason };
+  }
+
+  let pingOk = null;
+  if (tab.status === "complete") {
+    try {
+      const res = await chrome.tabs.sendMessage(state.recordingTabId, { type: "PING_RECORDING" });
+      pingOk = Boolean(res?.ok);
+    } catch {
+      pingOk = false;
+    }
+  }
+
+  const finalVerdict = shouldStopRecordingForTab({ tab, pingOk });
+  if (finalVerdict.stop) {
+    await clearStaleRecording(finalVerdict.reason, state, { openPending });
+    return { ok: true, recording: false, cleared: true, reason: finalVerdict.reason };
+  }
+
+  return { ok: true, recording: true, cleared: false };
+}
+
+chrome.tabs.onRemoved.addListener((removedTabId) => {
+  chrome.storage.local.get(["recording", "recordingTabId", "pendingReviewPgn"]).then(async (state) => {
+    if (state.recording && (state.recordingTabId == null || state.recordingTabId === removedTabId)) {
+      await clearStaleRecording("tab_closed", state, { openPending: true });
+    }
+  }).catch((error) => console.error("Failed to handle closed recording tab.", error));
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  chrome.storage.local.get(["recording", "recordingTabId", "pendingReviewPgn"]).then(async (state) => {
+    if (!state.recording || state.recordingTabId !== tabId) return;
+    if (changeInfo.url && !isChessGameUrl(changeInfo.url)) {
+      await clearStaleRecording("navigated_away", state, { openPending: true });
+      return;
+    }
+    if (changeInfo.status === "complete") {
+      await validateActiveRecording({ openPending: true });
+    }
+  }).catch((error) => console.error("Failed to validate updated recording tab.", error));
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  chrome.storage.local.get(["recording", "recordingTabId", "pendingReviewPgn"]).then(async (state) => {
+    if (state.recording) {
+      await clearStaleRecording("browser_restarted", state, { openPending: false });
+    }
+  }).catch((error) => console.error("Failed to clear stale recording on startup.", error));
+});
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "VALIDATE_RECORDING") {
+    validateActiveRecording({ openPending: false })
+      .then(sendResponse)
+      .catch((error) => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
+
   if (message?.type === "STOP_RECORDING") {
     chrome.storage.local.get(["recording", "recordingTabId", "pendingReviewPgn"]).then(async (state) => {
       if (!state.recording) {
@@ -16,6 +122,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         recording: false,
         recordingTabId: null,
         lastRecordingStoppedAt: Date.now(),
+        lastRecordingStopReason: null,
         ...(state.pendingReviewPgn ? { reviewPgn: state.pendingReviewPgn } : {})
       });
       if (state.pendingReviewPgn) {
