@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Daily Puzzles · Aftermove</title>
+    <link rel="stylesheet" href="puzzles.css">
+  </head>
+  <body>
+    <main class="review-shell">
+      <header class="review-header">
+        <a class="wordmark" href="review.html"><span>A</span> AFTERMOVE</a>
+        <nav class="header-nav" aria-label="Primary pages">
+          <a class="nav-tab" href="review.html">Game Review</a>
+          <a class="nav-tab is-active" href="puzzles.html" aria-current="page">
+            Daily Puzzles <span id="nav-puzzle-badge" class="nav-badge">0/10</span>
+          </a>
+          <a class="nav-tab" href="auth.html">Account</a>
+        </nav>
+      </header>
+
+      <div class="puzzles-layout">
+        <section class="board-column" aria-label="Puzzle board">
+          <div class="board-theme-bar">
+            <div class="theme-picker-group">
+              <label for="puzzle-piece-select">Pieces:</label>
+              <select id="puzzle-piece-select" class="theme-select" title="Choose piece design">
+                <option value="modern" selected>Modern Vector (Staunton)</option>
+                <option value="minimal">Minimalist Geometric</option>
+                <option value="woodcraft">Classic Woodcraft</option>
+                <option value="neon">Cyber Neon</option>
+                <option value="classic">Unicode Glyphs (Classic)</option>
+              </select>
+            </div>
+            <div class="theme-picker-group">
+              <label for="puzzle-color-select">Board:</label>
+              <select id="puzzle-color-select" class="theme-select" title="Choose board colors">
+                <option value="sage" selected>Sage Forest</option>
+                <option value="wood">Walnut &amp; Maple</option>
+                <option value="ocean">Ocean Blue</option>
+                <option value="slate">Monochrome Slate</option>
+                <option value="midnight">Midnight Dark</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="puzzle-board-wrap">
+            <div id="puzzle-board" class="chessboard" role="grid" aria-label="Interactive chess puzzle board"></div>
+            <div id="promotion-modal" class="promotion-modal" role="dialog" aria-modal="true" aria-label="Choose promotion piece" hidden>
+              <div class="promotion-card">
+                <p class="promotion-title">Promote pawn to</p>
+                <div class="promotion-choices">
+                  <button type="button" data-piece="q" aria-label="Promote to Queen">♕ Queen</button>
+                  <button type="button" data-piece="r" aria-label="Promote to Rook">♖ Rook</button>
+                  <button type="button" data-piece="b" aria-label="Promote to Bishop">♗ Bishop</button>
+                  <button type="button" data-piece="n" aria-label="Promote to Knight">♘ Knight</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="board-controls">
+            <div class="step-controls">
+              <button id="puzzle-prev-step" class="board-button" type="button" aria-label="Previous move" disabled>◀</button>
+              <span id="puzzle-step-label" class="step-label" aria-live="polite">Solve on board</span>
+              <button id="puzzle-next-step" class="board-button" type="button" aria-label="Next move" disabled>▶</button>
+            </div>
+            <button id="puzzle-flip-board" class="flip-board-button" type="button" aria-pressed="false">↻ Flip board</button>
+          </div>
+
+          <div class="replay-options">
+            <span class="keyboard-hint">Click or drag pieces · H for Hint · Arrows to step solution</span>
+            <label class="sound-toggle">
+              <input id="puzzle-move-sounds" type="checkbox" checked>
+              <span>Move sounds</span>
+            </label>
+          </div>
+        </section>
+
+        <aside class="puzzle-sidebar" aria-label="Daily puzzle tracker and controls">
+          <section class="daily-stats-card">
+            <div class="puzzle-mode-tabs" role="tablist" aria-label="Puzzle mode">
+              <button id="mode-daily-btn" class="mode-tab is-active" type="button" role="tab" aria-selected="true">Daily 10</button>
+              <button id="mode-blunders-btn" class="mode-tab" type="button" role="tab" aria-selected="false">
+                My Blunders <span id="blunders-count-badge" class="mode-badge">0</span>
+              </button>
+            </div>
+            <div class="daily-header-row">
+              <div>
+                <p id="puzzle-mode-kicker" class="section-index">DAILY 10 PUZZLES</p>
+                <h1 id="puzzle-page-title" class="puzzle-heading">Daily Tactics</h1>
+              </div>
+              <span id="daily-date-label" class="daily-date-pill">Today</span>
+            </div>
+
+            <div class="daily-metrics-grid">
+              <div class="metric-pill">
+                <span class="metric-label">SOLVED</span>
+                <strong id="daily-solved-stat">0 / 10</strong>
+              </div>
+              <div class="metric-pill">
+                <span class="metric-label">STREAK</span>
+                <strong id="daily-streak-stat">🔥 0d</strong>
+              </div>
+              <div class="metric-pill">
+                <span class="metric-label">RATING</span>
+                <div class="rating-row">
+                  <strong id="daily-rating-stat">1000</strong>
+                  <span id="rating-delta-badge" class="rating-delta" hidden></span>
+                </div>
+              </div>
+            </div>
+
+            <div id="daily-slots" class="daily-slots" role="navigation" aria-label="Today's 10 daily puzzles"></div>
+            <button id="blunder-clear-solved-btn" class="blunder-clear-btn" type="button" hidden>Clear solved blunders</button>
+          </section>
+
+          <section id="puzzle-status-banner" class="puzzle-status-banner" data-state="playing" aria-live="polite">
+            <div class="turn-header">
+              <span id="turn-king-icon" class="turn-king" aria-hidden="true">♔</span>
+              <div class="turn-copy">
+                <h2 id="turn-status-title">White to Move</h2>
+                <p id="puzzle-subtitle" class="puzzle-subtitle">Find the best move</p>
+              </div>
+              <span id="puzzle-rating-pill" class="puzzle-rating-pill">1200</span>
+            </div>
+            <p id="puzzle-feedback-copy" class="puzzle-feedback-copy">Look for checks, captures, and undefended pieces.</p>
+            <div id="puzzle-themes-row" class="puzzle-themes-row">
+              <div id="puzzle-themes-list" class="puzzle-themes-list"></div>
+              <button id="toggle-theme-btn" class="theme-reveal-btn" type="button">Show motif</button>
+            </div>
+          </section>
+
+          <div class="puzzle-actions-grid">
+            <button id="puzzle-hint-btn" class="secondary-action" type="button">💡 Hint</button>
+            <button id="puzzle-retry-btn" class="secondary-action" type="button">↺ Retry</button>
+            <button id="puzzle-solution-btn" class="secondary-action" type="button">👁 Show Solution</button>
+            <button id="puzzle-analyze-btn" class="secondary-action" type="button">Analyze in Review ↗</button>
+          </div>
+
+          <button id="puzzle-next-btn" class="primary-button" type="button" hidden>Next Puzzle →</button>
+
+          <section class="puzzle-line-card" aria-label="Move line">
+            <div class="line-card-header">
+              <span>SOLUTION LINE</span>
+              <span id="puzzle-source-label">Stockfish 19 Forge</span>
+            </div>
+            <div id="puzzle-moves-log" class="puzzle-moves-log">Play your move on the board…</div>
+          </section>
+
+          <section id="daily-complete-card" class="daily-complete-card" hidden>
+            <div class="complete-badge">10 / 10 COMPLETE</div>
+            <h3>Daily 10 Finished!</h3>
+            <p id="daily-complete-summary">You completed all 10 tactical puzzles for today.</p>
+            <p class="countdown-copy">Next 10 puzzles unlock in <strong id="midnight-countdown">--:--:--</strong></p>
+          </section>
+
+          <section id="blunder-empty-card" class="blunder-empty-card" hidden>
+            <h3>No personal blunder puzzles yet</h3>
+            <p>Analyze a finished game in Game Review and Aftermove will turn your biggest missed tactics into playable puzzles here.</p>
+            <a class="blunder-empty-link" href="review.html">Open Game Review →</a>
+          </section>
+        </aside>
+      </div>
+    </main>
+    <script src="puzzles.js"></script>
+  </body>
+</html>

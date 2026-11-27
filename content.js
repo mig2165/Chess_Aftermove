@@ -1,6 +1,6 @@
 import { Chess } from "chess.js";
 import { localGameEndResult } from "./src/game-end.js";
-import { extractMoveTextFromNode, replayMoveTexts } from "./src/move-capture.js";
+import { extractMoveTextFromNode, orderMoveNodes, replayMoveTexts, selectMoveNodesFromRoots } from "./src/move-capture.js";
 import { terminalResultFromTexts } from "./src/terminal-result.js";
 
 (() => {
@@ -16,6 +16,7 @@ import { terminalResultFromTexts } from "./src/terminal-result.js";
   let captureComplete = false;
   let lastMoveKey = "";
   let lastGameId = "";
+  let awaitingFreshGameStart = false;
 
   function collectRoots() {
     const roots = [document];
@@ -32,100 +33,21 @@ import { terminalResultFromTexts } from "./src/terminal-result.js";
   }
 
   function moveNodes() {
-    const roots = collectRoots();
-
-    // 1. Direct [data-ply] elements (the universal Chess.com half-move identifier)
-    const plyElements = roots.flatMap((root) => [
-      ...root.querySelectorAll("[data-ply]")
-    ]).filter((el) => {
-      const cls = String(el.className || "");
-      if (cls.includes("board") || (cls.includes("row") && !cls.includes("node"))) {
-        return false;
-      }
-      return true;
-    });
-
-    if (plyElements.length > 0) {
-      const plyMap = new Map();
-      for (const el of plyElements) {
-        const ply = Number(el.getAttribute("data-ply"));
-        if (!Number.isFinite(ply) || ply <= 0) continue;
-        const current = plyMap.get(ply);
-        const text = (el.textContent || "").trim();
-        // Prefer element with more content (contains both figurine icon and move notation)
-        if (!current || text.length >= (current.textContent || "").trim().length) {
-          plyMap.set(ply, el);
-        }
-      }
-      if (plyMap.size > 0) {
-        return Array.from(plyMap.entries())
-          .sort(([a], [b]) => a - b)
-          .map(([, el]) => el);
-      }
-    }
-
-    // 2. Class-based and web-component-based move selectors
-    const standardSelectors = [
-      "vertical-move-list .node:not(.row), wc-vertical-move-list .node:not(.row)",
-      ".vertical-move-list .node:not(.row), wc-simple-move-list .node",
-      ".move-list .node:not(.row), [data-cy='move-list'] .node",
-      "[data-node='mainline-ply'], [data-node='variation-ply']",
-      ".move-text-component",
-      "wc-simple-move",
-      ".main-line-ply",
-      ".move-node",
-      ".node:not(.row):not([class*='board']):not([class*='piece'])"
-    ];
-
-    for (const sel of standardSelectors) {
-      const nodes = roots.flatMap((root) => [...root.querySelectorAll(sel)]);
-      if (nodes.length > 0) {
-        return nodes;
-      }
-    }
-
-    return [];
+    return selectMoveNodesFromRoots(collectRoots());
   }
 
   function captureMoves() {
     if (finalizing) return Boolean(game?.history().length);
-    const nodes = moveNodes();
+    const nodes = orderMoveNodes(moveNodes());
     if (!nodes.length) {
       captureComplete = false;
       return false;
     }
 
-    const ordered = nodes
-      .map((node, index) => {
-        const plyAttr = node.getAttribute("data-ply") || node.closest("[data-ply]")?.getAttribute("data-ply");
-        const ply = plyAttr != null && plyAttr !== "" ? Number(plyAttr) : NaN;
-        return { node, index, ply };
-      })
-      .sort((a, b) => (Number.isFinite(a.ply) && Number.isFinite(b.ply) ? a.ply - b.ply : a.index - b.index));
-
-    // Deduplicate by data-ply when available
-    const plyMap = new Map();
-    const fallbackList = [];
-    for (const item of ordered) {
-      if (Number.isFinite(item.ply) && item.ply > 0) {
-        if (!plyMap.has(item.ply)) {
-          plyMap.set(item.ply, item);
-        }
-      } else {
-        fallbackList.push(item);
-      }
-    }
-
-    const finalOrdered = plyMap.size > 0
-      ? Array.from(plyMap.entries())
-          .sort(([a], [b]) => a - b)
-          .map(([, item]) => item)
-      : fallbackList;
-
-    const texts = finalOrdered.map(({ node }) => extractMoveTextFromNode(node)).filter(Boolean);
+    const texts = nodes.map((node) => extractMoveTextFromNode(node)).filter(Boolean);
     const replay = replayMoveTexts(texts);
     captureComplete = replay.complete;
-    if (replay.moves.length > 0) {
+    if (replay.moves.length > 0 && (replay.complete || replay.moves.length >= (game?.history().length || 0))) {
       game = replay.game;
       lastMoveKey = game.history().join(" ");
     }
@@ -636,9 +558,35 @@ import { terminalResultFromTexts } from "./src/terminal-result.js";
     return true;
   }
 
+  function syncLiveGameTransition() {
+    const curId = detectGameId();
+    if (curId && lastGameId && curId !== lastGameId) {
+      game = new Chess();
+      lastMoveKey = "";
+      captureComplete = false;
+      awaitingFreshGameStart = false;
+    }
+    if (curId && curId !== lastGameId) {
+      lastGameId = curId;
+    }
+  }
+
   async function finishIfConfirmed() {
     if (!active || finalizing) return false;
     captureMoves();
+
+    // If recording started while a previous game's result modal was still open,
+    // wait until that old post-game state clears before auto-finalizing.
+    if (awaitingFreshGameStart) {
+      const stillShowingOldEnd = Boolean(terminalResult() || (game && game.history().length && localGameEndResult(game)));
+      if (!stillShowingOldEnd) {
+        awaitingFreshGameStart = false;
+        game = new Chess();
+        lastMoveKey = "";
+        captureMoves();
+      }
+      return false;
+    }
 
     // A live game cannot conclude with 0 moves recorded
     if (!game || game.history().length === 0) return false;
@@ -690,6 +638,8 @@ import { terminalResultFromTexts } from "./src/terminal-result.js";
     }
 
     captureMoves();
+    awaitingFreshGameStart = Boolean(terminalResult() || (game.history().length && localGameEndResult(game)));
+
     observer = new MutationObserver(scheduleScan);
     observer.observe(document.documentElement, {
       subtree: true,
@@ -702,8 +652,7 @@ import { terminalResultFromTexts } from "./src/terminal-result.js";
     clearInterval(pollTimer);
     pollTimer = setInterval(() => {
       if (!active || finalizing) return;
-      const curId = detectGameId();
-      if (curId && curId !== lastGameId) lastGameId = curId;
+      syncLiveGameTransition();
       captureMoves();
       finishIfConfirmed();
     }, 1000);
@@ -715,8 +664,7 @@ import { terminalResultFromTexts } from "./src/terminal-result.js";
     if (!active || finalizing) return;
     clearTimeout(scanTimer);
     scanTimer = setTimeout(() => {
-      const curId = detectGameId();
-      if (curId && curId !== lastGameId) lastGameId = curId;
+      syncLiveGameTransition();
       captureMoves();
       const currentKey = game?.history().join(" ") || "";
       if (currentKey !== lastMoveKey) lastMoveKey = currentKey;

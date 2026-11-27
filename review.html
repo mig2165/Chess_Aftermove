@@ -13,8 +13,23 @@
     <main class="review-shell">
       <header class="review-header">
         <a class="wordmark" href="popup.html"><span>A</span> AFTERMOVE</a>
-        <div class="privacy"><i></i> POST-GAME REVIEW</div>
+        <nav class="header-nav" aria-label="Primary pages">
+          <a class="nav-tab is-active" href="review.html" aria-current="page">Game Review</a>
+          <a class="nav-tab" href="puzzles.html">
+            Daily Puzzles <span id="nav-puzzle-badge" class="nav-badge">0/10</span>
+          </a>
+          <a class="nav-tab" href="auth.html">Account</a>
+        </nav>
       </header>
+
+      <section id="review-puzzles-banner" class="review-puzzles-banner" aria-label="Daily puzzles summary">
+        <div class="review-puzzles-copy">
+          <span class="review-puzzles-kicker">DAILY PUZZLES</span>
+          <strong id="review-puzzles-title">Today’s 10 fresh puzzles are ready</strong>
+          <span id="review-puzzles-meta" class="review-puzzles-meta">0 / 10 solved · 🔥 0d streak · ELO 1000</span>
+        </div>
+        <a id="review-puzzles-cta" class="review-puzzles-cta" href="puzzles.html">Play today’s 10 puzzles →</a>
+      </section>
 
       <section class="review-intro">
         <div>
@@ -178,6 +193,13 @@
             <button id="perspective-black" class="reflection-tab" type="button">Black's Game</button>
           </div>
         </div>
+        <div id="blunder-drill-banner" class="blunder-drill-banner" hidden>
+          <div>
+            <strong>Practice your missed tactics from this game</strong>
+            <span id="blunder-drill-copy" class="blunder-drill-copy">Saved to your personal My Blunders puzzle deck.</span>
+          </div>
+          <a id="blunder-drill-link" class="review-puzzles-cta" href="puzzles.html?mode=blunders">Drill missed tactics →</a>
+        </div>
         <div id="reflection-habits-banner" class="habits-banner" hidden>
           <span class="habits-icon">⚠️</span>
           <div class="habits-text">
@@ -226,6 +248,35 @@
           <button id="coach-button" class="secondary-button" type="submit" disabled>Ask about this finished game</button>
         </form>
         <div id="coach-answer" class="coach-answer" aria-live="polite"></div>
+      </section>
+
+      <section id="history-section" class="history-section" aria-label="Game history and accuracy trends" hidden>
+        <div class="section-heading">
+          <h2>Game History &amp; Accuracy Trends</h2>
+          <div class="history-header-actions">
+            <span id="history-openings-summary">Saved privately on this device</span>
+            <button id="history-clear-btn" class="history-clear-btn" type="button">Clear history</button>
+          </div>
+        </div>
+        <div class="history-trends-grid">
+          <div class="history-stat-card">
+            <span class="history-stat-label">GAMES REVIEWED</span>
+            <strong id="history-total-games" class="history-stat-value">0</strong>
+          </div>
+          <div class="history-stat-card">
+            <span class="history-stat-label">AVG ACCURACY</span>
+            <strong id="history-avg-accuracy" class="history-stat-value">—</strong>
+          </div>
+          <div class="history-stat-card">
+            <span class="history-stat-label">RECENT TREND</span>
+            <strong id="history-trend-delta" class="history-stat-value">—</strong>
+          </div>
+          <div class="history-stat-card history-sparkline-card">
+            <span class="history-stat-label">ACCURACY CURVE</span>
+            <svg id="history-sparkline" class="history-sparkline" viewBox="0 0 160 32" preserveAspectRatio="none" aria-label="Recent accuracy sparkline"></svg>
+          </div>
+        </div>
+        <div id="history-list" class="history-list"></div>
       </section>
 
       <details class="game-record">

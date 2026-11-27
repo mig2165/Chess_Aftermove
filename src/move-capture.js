@@ -30,6 +30,15 @@ export function parseAriaLabel(label) {
   return null;
 }
 
+function nodeClassName(node) {
+  if (!node) return "";
+  return String(
+    node.getAttribute?.("class")
+    || (typeof node.className === "string" ? node.className : "")
+    || ""
+  );
+}
+
 export function extractFigurineFromElement(node) {
   if (!node) return "";
   // 1. Direct attribute data-figurine on node or child
@@ -41,15 +50,23 @@ export function extractFigurineFromElement(node) {
     if (val && /^[KQRBN]$/i.test(val.trim())) return val.trim().toUpperCase();
   }
 
-  // 2. Class names on icon spans
+  // 2. Class names on icon spans or SVG elements
   const icons = node.querySelectorAll?.("[class*='icon-font-chess'], [class*='piece-'], [class*='chess-icon'], [class*='piece']") || [];
   for (const icon of icons) {
-    const cls = String(icon.className || "").toLowerCase();
-    if (/knight|\bwn\b|\bbn\b|[\b_-]n[\b_-]|\bn\b/.test(cls)) return "N";
-    if (/bishop|\bwb\b|\bbb\b|[\b_-]b[\b_-]|\bb\b/.test(cls)) return "B";
-    if (/rook|\bwr\b|\bbr\b|[\b_-]r[\b_-]|\br\b/.test(cls)) return "R";
-    if (/queen|\bwq\b|\bbq\b|[\b_-]q[\b_-]|\bq\b/.test(cls)) return "Q";
-    if (/king|\bwk\b|\bbk\b|[\b_-]k[\b_-]|\bk\b/.test(cls)) return "K";
+    const cls = nodeClassName(icon).toLowerCase();
+    if (/knight/.test(cls)) return "N";
+    if (/bishop/.test(cls)) return "B";
+    if (/rook/.test(cls)) return "R";
+    if (/queen/.test(cls)) return "Q";
+    if (/king/.test(cls)) return "K";
+    if (/pawn/.test(cls)) return "";
+    if (/\b[wb]n\b/.test(cls)) return "N";
+    if (/\b[wb]b\b/.test(cls)) return "B";
+    if (/\b[wb]r\b/.test(cls)) return "R";
+    if (/\b[wb]q\b/.test(cls)) return "Q";
+    if (/\b[wb]k\b/.test(cls)) return "K";
+    const iconCode = cls.match(/(?:icon|piece|chess)-([nbrqk])\b/);
+    if (iconCode?.[1]) return iconCode[1].toUpperCase();
   }
 
   return "";
@@ -252,4 +269,83 @@ export function replayMoveTexts(values) {
   }
 
   return { game, moves, complete: moves.length > 0, failedToken: null };
+}
+
+const STANDARD_MOVE_SELECTORS = [
+  "vertical-move-list .node:not(.row), wc-vertical-move-list .node:not(.row)",
+  ".vertical-move-list .node:not(.row), wc-simple-move-list .node",
+  ".move-list .node:not(.row), [data-cy='move-list'] .node",
+  "[data-node='mainline-ply'], [data-node='variation-ply']",
+  ".move-text-component",
+  "wc-simple-move",
+  ".main-line-ply",
+  ".move-node",
+  ".node:not(.row):not([class*='board']):not([class*='piece'])"
+];
+
+export function selectMoveNodesFromRoots(roots) {
+  const plyElements = roots.flatMap((root) => [
+    ...root.querySelectorAll("[data-ply]")
+  ]).filter((el) => {
+    const cls = nodeClassName(el);
+    if (/\bboard\b/i.test(cls) || (/\brow\b/i.test(cls) && !/\bnode\b/i.test(cls))) {
+      return false;
+    }
+    return true;
+  });
+
+  let plyNodes = [];
+  if (plyElements.length > 0) {
+    const plyMap = new Map();
+    for (const el of plyElements) {
+      const ply = Number(el.getAttribute?.("data-ply"));
+      if (!Number.isFinite(ply) || ply <= 0) continue;
+      const current = plyMap.get(ply);
+      const text = (el.textContent || "").trim();
+      if (!current || text.length >= (current.textContent || "").trim().length) {
+        plyMap.set(ply, el);
+      }
+    }
+    if (plyMap.size > 0) {
+      plyNodes = Array.from(plyMap.entries())
+        .sort(([a], [b]) => a - b)
+        .map(([, el]) => el);
+    }
+  }
+
+  let bestSelectorNodes = [];
+  for (const sel of STANDARD_MOVE_SELECTORS) {
+    const nodes = roots.flatMap((root) => [...root.querySelectorAll(sel)]);
+    if (nodes.length > bestSelectorNodes.length) {
+      bestSelectorNodes = nodes;
+    }
+  }
+
+  // Only prefer [data-ply] exclusively when no standard move-list selector finds more moves
+  if (plyNodes.length > 0 && bestSelectorNodes.length <= plyNodes.length) {
+    return plyNodes;
+  }
+  return bestSelectorNodes.length > 0 ? bestSelectorNodes : plyNodes;
+}
+
+export function orderMoveNodes(nodes) {
+  if (!Array.isArray(nodes) || !nodes.length) return [];
+  const items = nodes.map((node, index) => {
+    const plyAttr = node.getAttribute?.("data-ply") || node.closest?.("[data-ply]")?.getAttribute?.("data-ply");
+    const ply = plyAttr != null && plyAttr !== "" ? Number(plyAttr) : NaN;
+    return { node, index, ply };
+  });
+
+  // Deduplicate and sort by ply only when every matched node carries a positive data-ply
+  if (items.every((item) => Number.isFinite(item.ply) && item.ply > 0)) {
+    const plyMap = new Map();
+    for (const item of items) {
+      if (!plyMap.has(item.ply)) plyMap.set(item.ply, item);
+    }
+    return Array.from(plyMap.entries())
+      .sort(([a], [b]) => a - b)
+      .map(([, item]) => item.node);
+  }
+
+  return items.map((item) => item.node);
 }

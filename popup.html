@@ -37,6 +37,15 @@ FORM: Operate-mode extension popup, one narrow task surface; no dashboard cards 
         <p id="stop-recording-status" class="status-copy" role="status" aria-live="polite"></p>
       </section>
 
+      <section class="puzzles-section" aria-labelledby="popup-puzzles-heading">
+        <div class="section-heading">
+          <p id="popup-puzzles-heading" class="section-index">DAILY PUZZLES</p>
+          <p id="popup-puzzle-meta" class="section-side-note">0 / 10 solved · 🔥 0d · ELO 1000</p>
+        </div>
+        <div id="popup-puzzle-slots" class="popup-puzzle-slots" role="navigation" aria-label="Today's 10 daily puzzles"></div>
+        <button id="open-puzzles-button" class="secondary-button popup-puzzles-btn" type="button">Solve today’s puzzles →</button>
+      </section>
+
       <section class="lookup-section" aria-labelledby="lookup-heading">
         <div class="section-heading">
           <p class="section-index">ALREADY FINISHED?</p>
@@ -82,13 +91,14 @@ FORM: Operate-mode extension popup, one narrow task surface; no dashboard cards 
         <p id="settings-status" class="status-copy" role="status" aria-live="polite"></p>
       </details>
 
-          <footer>
+      <footer>
+        <button id="open-auth-button" class="secondary-button popup-puzzles-btn" type="button" style="margin-top:0;margin-bottom:8px;">Account: Log in / Sign up →</button>
         <span>Stockfish review runs on your device.</span>
-            <span class="footer-links">
-              <a href="popup.html?fullPage=1" target="_blank" rel="noreferrer">Open full-page view</a>
-              <a href="https://github.com/mig2165/Chess_ai" target="_blank" rel="noreferrer">About</a>
-            </span>
-          </footer>
+        <span class="footer-links">
+          <a href="popup.html?fullPage=1" target="_blank" rel="noreferrer">Open full-page view</a>
+          <a href="https://github.com/mig2165/Chess_ai" target="_blank" rel="noreferrer">About</a>
+        </span>
+      </footer>
     </main>
     <script src="popup.js"></script>
   </body>

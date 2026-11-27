@@ -165,4 +165,49 @@ button:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px soli
   background: rgba(200, 245, 96, 0.1);
 }
 
+.puzzles-section {
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+}
+.popup-puzzle-slots {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 10px;
+}
+.popup-slot-pill {
+  position: relative;
+  height: 24px;
+  padding: 0;
+  border: 1px solid #3c4d45;
+  border-radius: 4px;
+  background: #1a2420;
+  color: #aebcb3;
+  font: 700 10px "Cascadia Code", Consolas, monospace;
+}
+.popup-slot-pill:hover { border-color: var(--accent); color: var(--accent); }
+.popup-slot-pill.is-solved {
+  background: rgba(107, 179, 63, 0.25);
+  border-color: #6bb33f;
+  color: #b4f08e;
+}
+.popup-slot-pill.is-assisted {
+  background: rgba(246, 224, 118, 0.18);
+  border-color: #d1b54a;
+  color: #f6e076;
+}
+.popup-slot-pill.is-failed {
+  background: rgba(202, 52, 49, 0.2);
+  border-color: #ca3431;
+  color: #ff9c92;
+}
+.popup-puzzles-btn {
+  width: 100%;
+  min-height: 36px;
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--accent);
+  border-color: #4f6246;
+}
+
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; clip-path: inset(50%); }

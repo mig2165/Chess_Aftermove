@@ -5,6 +5,10 @@ import { adjacentMistakePly, adjacentPly, classifyPlayedMove, dispatchParallelTa
 import { identifyOpening } from "./openings.js";
 import { detectGamePatterns, getHistoricalHabits, recordGamePatterns } from "./reflection.js";
 import { PIECE_THEMES, BOARD_THEMES } from "./piece-svgs.js";
+import { getLocalDateKey } from "./puzzle-engine.js";
+import { loadCachedDailySet, summarizeDailyState } from "./puzzle-daily.js";
+import { extractBlunderPuzzles, loadBlunderDeck, mergeBlunderDeck, saveBlunderDeck } from "./blunder-puzzles.js";
+import { createGameHistoryEntry, loadGameHistory, saveGameHistory, summarizeHistoryTrends, upsertGameHistory } from "./game-history.js";
 
 const $ = (selector) => document.querySelector(selector);
 const analyzeButton = $("#analyze-button");
@@ -63,8 +67,222 @@ async function updateCoachSettingsStatus() {
     : "AI coach is saved. Run Stockfish analysis first, then ask a question.";
 }
 
+function renderReviewPuzzleSummary(dailySet) {
+  const badge = $("#nav-puzzle-badge");
+  const titleEl = $("#review-puzzles-title");
+  const metaEl = $("#review-puzzles-meta");
+  const ctaEl = $("#review-puzzles-cta");
+  if (!badge && !titleEl && !metaEl && !ctaEl) return;
+
+  const summary = summarizeDailyState(dailySet);
+  if (badge) badge.textContent = `${summary.solvedCount}/${summary.total}`;
+
+  const remaining = Math.max(0, summary.total - summary.solvedCount);
+  if (titleEl) {
+    if (summary.solvedCount >= summary.total) {
+      titleEl.textContent = "All 10 daily puzzles complete — nice streak!";
+    } else if (summary.forgedCount === 0) {
+      titleEl.textContent = "10 fresh Stockfish puzzles ready for today";
+    } else if (summary.solvedCount > 0) {
+      titleEl.textContent = `${remaining} daily ${remaining === 1 ? "puzzle" : "puzzles"} left today`;
+    } else {
+      titleEl.textContent = "Today’s 10 fresh puzzles are ready";
+    }
+  }
+
+  if (metaEl) {
+    if (summary.forgedCount === 0) {
+      metaEl.textContent = `0 / ${summary.total} ready · 🔥 ${summary.streak}d streak · ELO ${summary.rating}`;
+    } else {
+      metaEl.textContent = `${summary.solvedCount} / ${summary.total} solved · 🔥 ${summary.streak}d streak · ELO ${summary.rating}`;
+    }
+  }
+
+  if (ctaEl) {
+    if (summary.solvedCount >= summary.total) {
+      ctaEl.textContent = `Review today’s ${summary.total}/${summary.total} →`;
+      ctaEl.href = "puzzles.html";
+    } else if (summary.forgedCount === 0) {
+      ctaEl.textContent = `Forge & play today’s ${summary.total} puzzles →`;
+      ctaEl.href = "puzzles.html";
+    } else if (summary.solvedCount > 0) {
+      ctaEl.textContent = `Continue puzzle #${summary.nextUnsolvedIndex + 1} →`;
+      ctaEl.href = `puzzles.html?puzzle=${summary.nextUnsolvedIndex + 1}`;
+    } else {
+      ctaEl.textContent = `Play today’s ${summary.total} puzzles →`;
+      ctaEl.href = "puzzles.html";
+    }
+  }
+}
+
+async function refreshReviewPuzzles() {
+  const dailySet = await loadCachedDailySet(getLocalDateKey());
+  renderReviewPuzzleSummary(dailySet);
+}
+
+function renderHistorySparkline(points) {
+  const svg = $("#history-sparkline");
+  if (!svg) return;
+  if (!points.length) {
+    svg.innerHTML = "";
+    return;
+  }
+  const w = 160;
+  const h = 32;
+  const pad = 4;
+  if (points.length === 1) {
+    const y = h - pad - ((Math.max(0, Math.min(100, points[0].accuracy)) / 100) * (h - pad * 2));
+    svg.innerHTML = `<circle cx="${w / 2}" cy="${y.toFixed(1)}" r="3.5" fill="#d8f36a" />`;
+    return;
+  }
+  const stepX = (w - pad * 2) / (points.length - 1);
+  const coords = points.map((pt, i) => {
+    const x = pad + i * stepX;
+    const clamped = Math.max(0, Math.min(100, pt.accuracy));
+    const y = h - pad - (clamped / 100) * (h - pad * 2);
+    return [x, y];
+  });
+  const poly = coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  const last = coords[coords.length - 1];
+  svg.innerHTML = `<polyline fill="none" stroke="#d8f36a" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${poly}" /><circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="3" fill="#d8f36a" />`;
+}
+
+async function renderGameHistorySection() {
+  const section = $("#history-section");
+  if (!section) return;
+  const history = await loadGameHistory();
+  if (!history.length) {
+    section.hidden = true;
+    return;
+  }
+  section.hidden = false;
+
+  const trends = summarizeHistoryTrends(history);
+  $("#history-total-games").textContent = String(trends.totalGames);
+  $("#history-avg-accuracy").textContent = trends.avgAccuracy != null ? `${trends.avgAccuracy}%` : "—";
+
+  const trendEl = $("#history-trend-delta");
+  trendEl.classList.remove("is-up", "is-down");
+  if (trends.trendDelta == null) {
+    trendEl.textContent = "Need 4+ games";
+  } else if (trends.trendDelta > 0.4) {
+    trendEl.textContent = `+${trends.trendDelta}%`;
+    trendEl.classList.add("is-up");
+  } else if (trends.trendDelta < -0.4) {
+    trendEl.textContent = `${trends.trendDelta}%`;
+    trendEl.classList.add("is-down");
+  } else {
+    trendEl.textContent = "Steady";
+  }
+
+  const openingsEl = $("#history-openings-summary");
+  if (openingsEl && trends.topOpenings.length) {
+    openingsEl.textContent = `Top: ${trends.topOpenings.map((o) => `${o.name} (${o.avgAccuracy}%)`).join(" · ")}`;
+  }
+
+  renderHistorySparkline(trends.sparkline);
+
+  const listEl = $("#history-list");
+  listEl.replaceChildren(...history.slice(0, 15).map((item) => {
+    const row = document.createElement("div");
+    row.className = "history-row";
+
+    const main = document.createElement("div");
+    main.className = "history-row-main";
+    const title = document.createElement("span");
+    title.className = "history-row-title";
+    title.textContent = `${item.white} vs ${item.black} (${item.result})`;
+    const sub = document.createElement("span");
+    sub.className = "history-row-sub";
+    sub.textContent = `${item.eco ? `${item.eco} ` : ""}${item.opening} · ${Math.ceil((item.plies || 0) / 2)} moves · ${item.date}`;
+    main.append(title, sub);
+
+    const metrics = document.createElement("div");
+    metrics.className = "history-row-metrics";
+    const accPill = document.createElement("span");
+    accPill.className = "history-acc-pill";
+    accPill.textContent = `${item.userAccuracy}% acc`;
+    metrics.append(accPill);
+
+    if (item.userBlunders > 0) {
+      const blunderPill = document.createElement("span");
+      blunderPill.className = "history-blunder-pill";
+      blunderPill.textContent = `${item.userBlunders} ${item.userBlunders === 1 ? "blunder" : "blunders"}`;
+      metrics.append(blunderPill);
+    }
+
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "history-open-btn";
+    openBtn.textContent = "Load review";
+    openBtn.disabled = Boolean(gameLocked || !item.pgn);
+    openBtn.addEventListener("click", async () => {
+      try {
+        await ensureUnlocked();
+        await chrome.storage.local.set({ reviewPgn: item.pgn });
+        window.location.reload();
+      } catch (err) {
+        errorMessage.textContent = err.message;
+        errorMessage.hidden = false;
+      }
+    });
+    metrics.append(openBtn);
+
+    row.append(main, metrics);
+    return row;
+  }));
+}
+
+async function persistReviewedGameAndBlunders(result, depth) {
+  try {
+    const stored = await chrome.storage.local.get(["username", "detectedUsername"]).catch(() => ({}));
+    const username = stored.username || stored.detectedUsername || "";
+    const headers = extractPgnHeaders(pgn);
+    const entry = createGameHistoryEntry({
+      pgn,
+      headers,
+      entries: result,
+      opening: detectedOpening,
+      depth,
+      username
+    });
+    const existingHistory = await loadGameHistory();
+    await saveGameHistory(upsertGameHistory(existingHistory, entry));
+    await renderGameHistorySection();
+
+    const newBlunders = extractBlunderPuzzles({
+      entries: result,
+      positions,
+      gameHistory,
+      headers,
+      playerSide: entry.userSide
+    });
+    const banner = $("#blunder-drill-banner");
+    const copyEl = $("#blunder-drill-copy");
+    if (newBlunders.length > 0) {
+      const existingDeck = await loadBlunderDeck();
+      const mergedDeck = mergeBlunderDeck(existingDeck, newBlunders);
+      await saveBlunderDeck(mergedDeck);
+      if (banner && copyEl) {
+        copyEl.textContent = `Added ${newBlunders.length} ${newBlunders.length === 1 ? "position" : "positions"} from this game (${mergedDeck.filter((p) => !p.solved).length} unsolved in your My Blunders deck).`;
+        banner.hidden = false;
+      }
+    } else if (banner) {
+      banner.hidden = true;
+    }
+  } catch {
+    // Non-fatal persistence error
+  }
+}
+
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
+  if (changes.dailyPuzzles || changes.puzzleProfile) {
+    refreshReviewPuzzles().catch(() => {});
+  }
+  if (changes.gameHistory || changes.recording) {
+    renderGameHistorySection().catch(() => {});
+  }
   if (changes.moveSounds) {
     moveSoundsEnabled = changes.moveSounds.newValue !== false;
     $("#move-sounds").checked = moveSoundsEnabled;
@@ -1500,7 +1718,9 @@ async function analyzeGame() {
     activeEngine = pool;
     await pool.start();
 
-    const replayPre = new Chess();
+    const headers = extractPgnHeaders(pgn);
+    const startFen = headers.FEN || new Chess().fen();
+    const replayPre = new Chess(startFen);
     const fensToAnalyze = [replayPre.fen()];
     let checkmatePly = null;
     for (let i = 0; i < history.length; i++) {
@@ -1526,11 +1746,10 @@ async function analyzeGame() {
       }
     );
 
-    const replayGame = new Chess();
+    const replayGame = new Chess(startFen);
     const result = [];
     const limit = checkmatePly !== null ? checkmatePly : history.length;
-    const headers = extractPgnHeaders(pgn);
-    detectedOpening = identifyOpening(history.slice(0, limit).map((m) => m.san), headers);
+    detectedOpening = headers.FEN ? null : identifyOpening(history.slice(0, limit).map((m) => m.san), headers);
     const bookPlies = detectedOpening ? detectedOpening.bookPlies : 0;
 
     for (let index = 0; index < limit; index += 1) {
@@ -1605,8 +1824,8 @@ async function analyzeGame() {
 
     entries.splice(0, entries.length, ...result);
     gameHistory = history.slice(0, result.length);
-    positions.splice(0, positions.length, new Chess().fen());
-    const replayPositions = new Chess();
+    positions.splice(0, positions.length, startFen);
+    const replayPositions = new Chess(startFen);
     for (const move of gameHistory) {
       replayPositions.move({ from: move.from, to: move.to, promotion: move.promotion });
       positions.push(replayPositions.fen());
@@ -1615,6 +1834,7 @@ async function analyzeGame() {
     renderFindings(result);
     patternsRecordedForGame = false;
     await renderReflection(result);
+    await persistReviewedGameAndBlunders(result, depth);
     ready = true;
     renderMoveSummary(result);
     renderAdvantage();
@@ -1824,6 +2044,8 @@ async function initialize() {
   if (pieceSelect) pieceSelect.value = currentPieceTheme;
   if (colorSelect) colorSelect.value = currentBoardTheme;
   applyBoardTheme(currentBoardTheme);
+  refreshReviewPuzzles().catch(() => {});
+  renderGameHistorySection().catch(() => {});
   await updateCoachSettingsStatus();
   $("#move-sounds").disabled = gameLocked;
   $("#flip-board").disabled = gameLocked;
@@ -1842,9 +2064,10 @@ async function initialize() {
     gameHistory = game.history({ verbose: true });
     if (!gameHistory.length) throw new Error("No moves");
     const headers = extractPgnHeaders(pgn);
-    detectedOpening = identifyOpening(gameHistory.map((m) => m.san), headers);
-    positions.splice(0, positions.length, new Chess().fen());
-    const replay = new Chess();
+    const startFen = headers.FEN || new Chess().fen();
+    detectedOpening = headers.FEN ? null : identifyOpening(gameHistory.map((m) => m.san), headers);
+    positions.splice(0, positions.length, startFen);
+    const replay = new Chess(startFen);
     for (const move of gameHistory) {
       replay.move({ from: move.from, to: move.to, promotion: move.promotion });
       positions.push(replay.fen());
@@ -1871,6 +2094,11 @@ async function initialize() {
 }
 
 analyzeButton.addEventListener("click", analyzeGame);
+$("#history-clear-btn")?.addEventListener("click", async () => {
+  if (!window.confirm("Clear all saved game history and accuracy trends on this device?")) return;
+  await saveGameHistory([]);
+  await renderGameHistorySection();
+});
 $("#engine-depth-select")?.addEventListener("change", async (event) => {
   const depth = Number(event.currentTarget.value) || 12;
   await chrome.storage.local.set({ analysisDepth: depth }).catch(() => {});
@@ -2026,7 +2254,7 @@ if (dropOverlay) {
   const hasFileDrag = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
 
   document.addEventListener("dragenter", (e) => {
-    if (!hasFileDrag(e)) return;
+    if (!hasFileDrag(e) || gameLocked || analysisRunning) return;
     e.preventDefault();
     dragCounter += 1;
     dropOverlay.hidden = false;

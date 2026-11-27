@@ -6,7 +6,7 @@ import { evaluationAtPly, formatEvaluation, formatEvaluationSwing, whiteAdvantag
 import { adjacentMistakePly, adjacentPly, classify, classifyPlayedMove, dispatchParallelTasks, isBadMove, moveAccuracy, moveLoss, moveMark, playerAccuracy, scoreFromInfo } from "../src/engine-logic.js";
 import { identifyOpening } from "../src/openings.js";
 import { localGameEndResult } from "../src/game-end.js";
-import { extractMoveTextFromNode, moveTokens, replayMoveTexts } from "../src/move-capture.js";
+import { extractMoveTextFromNode, moveTokens, orderMoveNodes, replayMoveTexts, selectMoveNodesFromRoots } from "../src/move-capture.js";
 import { terminalResultFromTexts } from "../src/terminal-result.js";
 import { detectGamePatterns } from "../src/reflection.js";
 import { isChessGameUrl, shouldStopRecordingForTab } from "../src/recording-guard.js";
@@ -301,6 +301,59 @@ test("move capture handles clock times, eval badges, and extracts figurines accu
 test("move capture refuses move lists whose legal sequence breaks", () => {
   const wrongOrder = replayMoveTexts(["1. e4 e5", "2. e4"]);
   assert.equal(wrongOrder.complete, false);
+});
+
+test("move capture does not misread black pawn classes or SVG icons as wrong pieces and keeps non-ply moves", () => {
+  // 1. Black pawn icon with '-b' class must not become 'Be5'
+  const blackPawnNode = {
+    getAttribute: () => null,
+    hasAttribute: () => false,
+    textContent: "e5",
+    cloneNode: () => blackPawnNode,
+    querySelectorAll: (sel) => (sel.includes("icon-font-chess") ? [{ className: "icon-font-chess pawn-b", getAttribute: () => "icon-font-chess pawn-b" }] : [])
+  };
+  assert.equal(extractMoveTextFromNode(blackPawnNode), "e5");
+
+  // 2. SVG figurine icon where className is SVGAnimatedString (not a string)
+  const svgKnightNode = {
+    getAttribute: () => null,
+    hasAttribute: () => false,
+    textContent: "f6",
+    cloneNode: () => svgKnightNode,
+    querySelectorAll: (sel) => (sel.includes("piece") ? [{ className: {}, getAttribute: (a) => (a === "class" ? "piece-icon knight-black" : null) }] : [])
+  };
+  assert.equal(extractMoveTextFromNode(svgKnightNode), "Nf6");
+
+  // 3. Single stray [data-ply] must not shadow full move list in standard selectors,
+  //    and nodes with 'arrow' in className must not be filtered out as '.row'
+  const makeNode = (text, cls, ply = null) => ({
+    textContent: text,
+    getAttribute: (a) => (a === "data-ply" ? ply : a === "class" ? cls : null),
+    hasAttribute: (a) => (a === "data-ply" && ply != null),
+    closest: () => null,
+    className: cls
+  });
+  const strayPly = makeNode("1.", "highlight", "1");
+  const fullNodes = [
+    makeNode("e4", "node white-move move-arrow", "1"),
+    makeNode("e5", "node black-move move-arrow"),
+    makeNode("Nf3", "node white-move move-arrow"),
+    makeNode("Nc6", "node black-move move-arrow")
+  ];
+  const fakeRoot = {
+    querySelectorAll: (sel) => {
+      if (sel === "[data-ply]") return [strayPly, fullNodes[0]];
+      if (sel.includes(".node")) return fullNodes;
+      return [];
+    }
+  };
+  const selected = selectMoveNodesFromRoots([fakeRoot]);
+  assert.equal(selected.length, 4);
+  const ordered = orderMoveNodes(selected);
+  assert.equal(ordered.length, 4);
+  const replayed = replayMoveTexts(ordered.map((n) => n.textContent));
+  assert.equal(replayed.complete, true);
+  assert.deepEqual(replayed.moves, ["e4", "e5", "Nf3", "Nc6"]);
 });
 
 test("local chess rules identify checkmate without relying on Chess.com result text", () => {

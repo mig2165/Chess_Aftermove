@@ -9,7 +9,7 @@ const dist = path.join(root, "dist");
 await rm(dist, { recursive: true, force: true });
 await mkdir(dist, { recursive: true });
 
-for (const file of ["manifest.json", "popup.html", "popup.css", "review.html", "review.css"]) {
+for (const file of ["manifest.json", "popup.html", "popup.css", "review.html", "review.css", "puzzles.html", "puzzles.css", "auth.html", "auth.css"]) {
   await cp(path.join(root, file), path.join(dist, file));
 }
 
@@ -22,6 +22,8 @@ try {
 for (const [entry, output, format = "iife"] of [
   ["src/popup.js", "popup.js", "iife"],
   ["src/review.js", "review.js", "iife"],
+  ["src/puzzles.js", "puzzles.js", "iife"],
+  ["src/auth.js", "auth.js", "iife"],
   ["content.js", "content.js", "iife"],
   ["background.js", "background.js", "esm"]
 ]) {

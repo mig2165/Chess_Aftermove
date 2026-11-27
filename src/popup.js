@@ -1,4 +1,6 @@
 import { isChessGameUrl } from "./recording-guard.js";
+import { getLocalDateKey } from "./puzzle-engine.js";
+import { loadCachedDailySet, summarizeDailyState } from "./puzzle-daily.js";
 
 const $ = (selector) => document.querySelector(selector);
 const recordButton = $("#record-button");
@@ -11,9 +13,61 @@ const lookupStatus = $("#lookup-status");
 const importStatus = $("#import-status");
 const pgnFile = $("#pgn-file");
 const pgnDropzone = $("#pgn-dropzone");
+const popupPuzzleMeta = $("#popup-puzzle-meta");
+const popupPuzzleSlots = $("#popup-puzzle-slots");
+const openPuzzlesButton = $("#open-puzzles-button");
 
 if (new URLSearchParams(location.search).get("fullPage") === "1") {
   document.documentElement.classList.add("full-page");
+}
+
+async function openPuzzlesPage(puzzleNumber = null) {
+  const path = puzzleNumber ? `puzzles.html?puzzle=${puzzleNumber}` : "puzzles.html";
+  await chrome.tabs.create({ url: chrome.runtime.getURL(path) });
+  window.close();
+}
+
+function renderPopupPuzzles(dailySet) {
+  if (!popupPuzzleMeta || !popupPuzzleSlots || !openPuzzlesButton) return;
+  const summary = summarizeDailyState(dailySet);
+  if (summary.forgedCount === 0) {
+    popupPuzzleMeta.textContent = `0 / ${summary.total} ready · 🔥 ${summary.streak}d · ELO ${summary.rating}`;
+  } else {
+    popupPuzzleMeta.textContent = `${summary.solvedCount} / ${summary.total} solved · 🔥 ${summary.streak}d · ELO ${summary.rating}`;
+  }
+
+  popupPuzzleSlots.innerHTML = "";
+  for (const slot of summary.slots) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "popup-slot-pill";
+    if (slot.status === "solved") button.classList.add("is-solved");
+    else if (slot.status === "assisted") button.classList.add("is-assisted");
+    else if (slot.status === "failed") button.classList.add("is-failed");
+    button.textContent = String(slot.index + 1);
+    const labelStatus = slot.ready ? slot.status : "ready to forge with Stockfish";
+    button.title = `Puzzle #${slot.index + 1} — ${labelStatus}`;
+    button.setAttribute("aria-label", `Open daily puzzle ${slot.index + 1}, ${labelStatus}`);
+    button.addEventListener("click", () => {
+      openPuzzlesPage(slot.index + 1).catch(() => {});
+    });
+    popupPuzzleSlots.appendChild(button);
+  }
+
+  if (summary.solvedCount >= summary.total) {
+    openPuzzlesButton.textContent = `Review today’s ${summary.total}/${summary.total} puzzles →`;
+  } else if (summary.solvedCount > 0) {
+    openPuzzlesButton.textContent = `Continue puzzle #${summary.nextUnsolvedIndex + 1} →`;
+  } else if (summary.forgedCount === 0) {
+    openPuzzlesButton.textContent = `Forge & solve today’s ${summary.total} puzzles →`;
+  } else {
+    openPuzzlesButton.textContent = `Solve today’s ${summary.total} puzzles →`;
+  }
+}
+
+async function loadPopupPuzzles() {
+  const dailySet = await loadCachedDailySet(getLocalDateKey());
+  renderPopupPuzzles(dailySet);
 }
 
 async function currentTab() {
@@ -82,6 +136,8 @@ async function loadState() {
   $("#ai-provider").value = provider;
   $("#ai-model").value = state.aiModel || (provider === "google" ? "gemini-2.0-flash" : "gpt-4o-mini");
   $("#ai-key").value = state.aiKey || "";
+
+  loadPopupPuzzles().catch(() => {});
 }
 
 recordButton.addEventListener("click", async () => {
@@ -312,6 +368,35 @@ $("#ai-key").addEventListener("input", (event) => {
       providerSelect.value = "openai";
       if (!modelInput.value || modelInput.value === "gemini-2.0-flash") modelInput.value = "gpt-4o-mini";
     }
+  }
+});
+
+openPuzzlesButton?.addEventListener("click", () => {
+  openPuzzlesPage().catch(() => {});
+});
+
+$("#open-auth-button")?.addEventListener("click", async () => {
+  await chrome.tabs.create({ url: chrome.runtime.getURL("auth.html") });
+  window.close();
+});
+
+async function refreshPopupAuthButton() {
+  const btn = $("#open-auth-button");
+  if (!btn || typeof chrome === "undefined" || !chrome.storage?.local) return;
+  const stored = await chrome.storage.local.get(["supabaseSession"]).catch(() => ({}));
+  const user = stored.supabaseSession?.user;
+  const label = user?.user_metadata?.chess_username || user?.email;
+  btn.textContent = label ? `Profile: ${label} →` : "Account: Log in / Sign up →";
+}
+refreshPopupAuthButton().catch(() => {});
+
+chrome.storage?.onChanged?.addListener((changes, area) => {
+  if (area !== "local") return;
+  if (changes.dailyPuzzles || changes.puzzleProfile) {
+    loadPopupPuzzles().catch(() => {});
+  }
+  if (changes.supabaseSession) {
+    refreshPopupAuthButton().catch(() => {});
   }
 });
 

@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Profile · Aftermove</title>
+    <link rel="stylesheet" href="auth.css">
+  </head>
+  <body>
+    <main class="review-shell">
+      <header class="review-header">
+        <a class="wordmark" href="review.html"><span>A</span> AFTERMOVE</a>
+        <nav class="header-nav" aria-label="Primary pages">
+          <a class="nav-tab" href="review.html">Game Review</a>
+          <a class="nav-tab" href="puzzles.html">Daily Puzzles</a>
+          <a id="nav-account-tab" class="nav-tab is-active" href="auth.html" aria-current="page">Account</a>
+        </nav>
+      </header>
+
+      <div id="auth-status-banner" class="auth-banner" role="status" aria-live="polite" hidden></div>
+
+      <!-- GUEST VIEW (SIGNED OUT ONLY) -->
+      <div id="guest-view" class="auth-layout">
+        <section class="auth-pitch">
+          <p class="section-index">AFTERMOVE ACCOUNT</p>
+          <h1>Your Aftermove profile.<br><em>Verified &amp; private.</em></h1>
+          <p class="pitch-copy">
+            Sign in or create an optional Aftermove account to link your Chess.com handle and manage your player profile. Your game reviews, blunder deck, and puzzle rating stay private on your device.
+          </p>
+          <ul class="security-highlights">
+            <li><strong>Email &amp; 6-Digit OTP Verification:</strong> Verify new accounts with a 6-digit code or confirmation link directly inside the extension.</li>
+            <li><strong>Local-First Chess Data:</strong> Stockfish analysis, game history, and puzzles run locally in your browser. Optional sign-in only stores your account email and linked Chess.com handle.</li>
+            <li><strong>Fair-Play First:</strong> Your account never activates during live Chess.com games. Reviews stay post-game only.</li>
+          </ul>
+        </section>
+
+        <section class="auth-card-column" aria-label="Authentication">
+          <section id="guest-panel" class="auth-card">
+            <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
+              <button id="switch-login" class="auth-tab is-active" type="button" role="tab" aria-selected="true">Log In</button>
+              <button id="switch-signup" class="auth-tab" type="button" role="tab" aria-selected="false">Sign Up</button>
+              <button id="switch-verify" class="auth-tab" type="button" role="tab" aria-selected="false">Verify Code</button>
+            </div>
+
+            <!-- 1. LOG IN FORM -->
+            <form id="login-form" class="auth-form" novalidate>
+              <div class="honeypot-field" aria-hidden="true">
+                <label for="login-honeypot">Leave this field empty</label>
+                <input id="login-honeypot" type="text" tabindex="-1" autocomplete="off">
+              </div>
+
+              <label class="field-label" for="login-email">Email address</label>
+              <input id="login-email" class="field-input" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" required>
+
+              <div class="label-row">
+                <label class="field-label" for="login-password">Password</label>
+                <button id="forgot-password-link" class="text-link" type="button">Forgot password?</button>
+              </div>
+              <div class="password-wrap">
+                <input id="login-password" class="field-input" type="password" autocomplete="current-password" placeholder="Enter your password" required>
+                <button id="toggle-login-password" class="password-toggle" type="button" aria-label="Show password">Show</button>
+              </div>
+
+              <button id="login-submit" class="primary-button" type="submit">Log in to Aftermove</button>
+
+              <div class="divider-row"><span>OR PASSWORDLESS</span></div>
+              <button id="send-otp-button" class="secondary-button" type="button">Email me a 6-digit login code</button>
+            </form>
+
+            <!-- 2. SIGN UP FORM -->
+            <form id="signup-form" class="auth-form" novalidate hidden>
+              <div class="honeypot-field" aria-hidden="true">
+                <label for="signup-honeypot">Leave this field empty</label>
+                <input id="signup-honeypot" type="text" tabindex="-1" autocomplete="off">
+              </div>
+
+              <label class="field-label" for="signup-email">Email address</label>
+              <input id="signup-email" class="field-input" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" required>
+
+              <label class="field-label" for="signup-chess-username">Chess.com username <span class="optional-tag">(optional)</span></label>
+              <input id="signup-chess-username" class="field-input" type="text" autocomplete="username" placeholder="e.g. your_username">
+
+              <label class="field-label" for="signup-password">Create password</label>
+              <div class="password-wrap">
+                <input id="signup-password" class="field-input" type="password" autocomplete="new-password" placeholder="At least 8 characters" required>
+                <button id="toggle-signup-password" class="password-toggle" type="button" aria-label="Show password">Show</button>
+              </div>
+
+              <ul id="password-checklist" class="password-checklist" aria-label="Password requirements">
+                <li data-rule="minLength">8+ characters</li>
+                <li data-rule="hasLower">Lowercase letter</li>
+                <li data-rule="hasUpper">Uppercase letter</li>
+                <li data-rule="hasNumberOrSymbol">Number or symbol</li>
+              </ul>
+
+              <label class="field-label" for="signup-confirm">Confirm password</label>
+              <input id="signup-confirm" class="field-input" type="password" autocomplete="new-password" placeholder="Repeat your password" required>
+
+              <button id="signup-submit" class="primary-button" type="submit">Create account &amp; verify email</button>
+            </form>
+
+            <!-- 3. VERIFY EMAIL / OTP FORM -->
+            <form id="verify-form" class="auth-form" novalidate hidden>
+              <p class="verify-intro">
+                Click the confirmation link in your email (this tab will sign you in automatically when you switch back), or enter the 6-digit code / link below.
+              </p>
+              <button id="clicked-link-button" class="primary-button" type="button" hidden>✓ I clicked the email link — Sign me in</button>
+
+              <label class="field-label" for="verify-email">Email address</label>
+              <input id="verify-email" class="field-input" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" required>
+
+              <label class="field-label" for="verify-code">6-digit code or confirmation link</label>
+              <input id="verify-code" class="field-input code-input" type="text" autocomplete="one-time-code" placeholder="123456 or https://..." required>
+
+              <label class="field-label" for="verify-type">Verification type</label>
+              <select id="verify-type" class="field-input">
+                <option value="signup" selected>New account email confirmation</option>
+                <option value="email">One-time email login code (OTP)</option>
+                <option value="recovery">Password recovery code</option>
+              </select>
+
+              <button id="verify-submit" class="primary-button" type="submit">Verify &amp; continue</button>
+              <button id="resend-verify-button" class="secondary-button" type="button">Resend verification email</button>
+            </form>
+
+            <!-- 4. PASSWORD RESET REQUEST FORM -->
+            <form id="recover-form" class="auth-form" novalidate hidden>
+              <p class="verify-intro">
+                Enter your account email and we’ll send a password recovery link or code to your inbox.
+              </p>
+              <label class="field-label" for="recover-email">Email address</label>
+              <input id="recover-email" class="field-input" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" required>
+
+              <button id="recover-submit" class="primary-button" type="submit">Send password reset email</button>
+              <button id="back-to-login" class="secondary-button" type="button">← Back to log in</button>
+            </form>
+          </section>
+        </section>
+      </div>
+
+      <!-- SIGNED-IN PROFILE PAGE -->
+      <section id="account-panel" class="profile-view" aria-label="Player profile" hidden>
+        <div class="profile-hero">
+          <div class="profile-identity">
+            <div id="profile-avatar" class="profile-avatar" aria-hidden="true">A</div>
+            <div class="profile-identity-copy">
+              <div class="profile-title-row">
+                <h1 id="profile-display-name" class="profile-display-name">Player</h1>
+                <span class="verified-pill">✓ Verified</span>
+              </div>
+              <p id="account-email" class="profile-email">user@example.com</p>
+              <p id="profile-member-since" class="profile-submeta">Aftermove Member</p>
+            </div>
+          </div>
+
+          <div class="profile-hero-actions">
+            <a class="action-link is-primary" href="review.html">Game Review</a>
+            <a class="action-link" href="puzzles.html">Daily Puzzles</a>
+            <button id="signout-button" class="action-link is-signout" type="button">Sign out</button>
+          </div>
+        </div>
+
+        <div class="profile-stats-grid" aria-label="Chess progress overview">
+          <article class="stat-tile">
+            <span class="stat-label">Games Reviewed</span>
+            <strong id="stat-games-reviewed" class="stat-value">0</strong>
+            <span id="stat-games-sub" class="stat-sub">Post-game Stockfish</span>
+          </article>
+          <article class="stat-tile">
+            <span class="stat-label">Avg Accuracy</span>
+            <strong id="stat-avg-accuracy" class="stat-value">—</strong>
+            <span id="stat-accuracy-sub" class="stat-sub">Review a game to track</span>
+          </article>
+          <article class="stat-tile">
+            <span class="stat-label">Puzzle Rating</span>
+            <strong id="stat-puzzle-rating" class="stat-value">1000</strong>
+            <span id="stat-puzzle-sub" class="stat-sub">0 solved · 0d streak</span>
+          </article>
+          <article class="stat-tile">
+            <span class="stat-label">Blunders to Train</span>
+            <strong id="stat-blunders-due" class="stat-value">0</strong>
+            <span id="stat-blunders-sub" class="stat-sub">From your reviewed games</span>
+          </article>
+        </div>
+
+        <div class="profile-body-grid">
+          <!-- LEFT COLUMN: RECENT ACTIVITY -->
+          <section class="profile-card">
+            <div class="profile-card-head">
+              <div>
+                <h2>Recent Reviewed Games</h2>
+                <p class="card-subtitle">Click any game to reopen its Stockfish breakdown.</p>
+              </div>
+              <a class="inline-link" href="review.html">Open Review →</a>
+            </div>
+            <div id="profile-recent-games" class="recent-games-list"></div>
+          </section>
+
+          <!-- RIGHT COLUMN: PROFILE & SECURITY SETTINGS -->
+          <section class="profile-card">
+            <div class="profile-card-head">
+              <div>
+                <h2>Profile &amp; Security</h2>
+                <p class="card-subtitle">Manage your Chess.com handle and password.</p>
+              </div>
+            </div>
+
+            <form id="profile-form" class="auth-form">
+              <label class="field-label" for="profile-chess-username">Linked Chess.com username</label>
+              <input id="profile-chess-username" class="field-input" type="text" autocomplete="username" placeholder="e.g. your_username">
+
+              <label class="field-label" for="profile-new-password">New password <span class="optional-tag">(leave blank to keep current)</span></label>
+              <div class="password-wrap">
+                <input id="profile-new-password" class="field-input" type="password" autocomplete="new-password" placeholder="At least 8 characters">
+                <button id="toggle-profile-password" class="password-toggle" type="button" aria-label="Show password">Show</button>
+              </div>
+
+              <button id="profile-save" class="primary-button" type="submit">Save changes</button>
+            </form>
+
+            <dl class="account-summary-list">
+              <div>
+                <dt>Email status</dt>
+                <dd class="status-ok">Confirmed</dd>
+              </div>
+              <div>
+                <dt>Chess.com link</dt>
+                <dd id="summary-chess-handle">Not linked</dd>
+              </div>
+              <div>
+                <dt>Reviews &amp; puzzles</dt>
+                <dd>Stored locally on this device</dd>
+              </div>
+              <div>
+                <dt>Fair-play mode</dt>
+                <dd>Post-game only</dd>
+              </div>
+            </dl>
+
+            <div class="danger-zone">
+              <h3>Delete account</h3>
+              <p>Permanently remove your Aftermove account and email from Supabase Auth.</p>
+              <button id="delete-account-trigger" class="danger-button" type="button">Delete account…</button>
+
+              <div id="delete-account-confirm-box" class="danger-confirm-box" hidden>
+                <p class="danger-warning">This permanently deletes your Supabase account and cannot be undone.</p>
+                <label class="danger-checkbox">
+                  <input id="delete-clear-local" type="checkbox" checked>
+                  <span>Also clear local game history, blunder deck, and puzzle stats on this device</span>
+                </label>
+                <div class="danger-actions">
+                  <button id="delete-account-confirm" class="danger-button is-solid" type="button">Permanently delete</button>
+                  <button id="delete-account-cancel" class="secondary-button danger-cancel" type="button">Cancel</button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+    </main>
+    <script src="auth.js"></script>
+  </body>
+</html>

@@ -76,7 +76,22 @@ chrome.tabs.onRemoved.addListener((removedTabId) => {
   }).catch((error) => console.error("Failed to handle closed recording tab.", error));
 });
 
+const SUPABASE_CONFIRM_PREFIX = "https://eldbtxwyceciazaofqxi.supabase.co/functions/v1/auth-confirm";
+
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  const candidateUrl = changeInfo.url || (changeInfo.status === "complete" ? tab?.url : "");
+  if (candidateUrl && candidateUrl.startsWith(SUPABASE_CONFIRM_PREFIX)) {
+    try {
+      const parsed = new URL(candidateUrl);
+      const search = parsed.search || "?verified=1";
+      const hash = parsed.hash || "";
+      chrome.tabs.update(tabId, { url: chrome.runtime.getURL(`auth.html${search}${hash}`) }).catch(() => {});
+      return;
+    } catch {
+      // Ignore malformed URL
+    }
+  }
+
   chrome.storage.local.get(["recording", "recordingTabId", "pendingReviewPgn"]).then(async (state) => {
     if (!state.recording || state.recordingTabId !== tabId) return;
     if (changeInfo.url && !isChessGameUrl(changeInfo.url)) {

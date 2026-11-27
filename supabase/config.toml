@@ -1,0 +1,7 @@
+project_id = "eldbtxwyceciazaofqxi"
+
+[functions.auth-confirm]
+verify_jwt = false
+
+[functions.delete-account]
+verify_jwt = false
