@@ -192,21 +192,11 @@ button { cursor: pointer; }
   color: #16211b;
 }
 
-.square.last-from::after {
-  position: absolute;
-  z-index: 1;
-  inset: 0;
-  background: rgba(216, 243, 106, 0.28);
-  content: "";
-  pointer-events: none;
+.square.last-from {
+  box-shadow: inset 0 0 0 999px rgba(216, 243, 106, 0.28);
 }
-.square.last-to::after {
-  position: absolute;
-  z-index: 1;
-  inset: 0;
-  background: rgba(216, 243, 106, 0.48);
-  content: "";
-  pointer-events: none;
+.square.last-to {
+  box-shadow: inset 0 0 0 999px rgba(216, 243, 106, 0.48);
 }
 .square.is-selected::before {
   position: absolute;
@@ -220,27 +210,35 @@ button { cursor: pointer; }
 .square.is-legal::after {
   position: absolute;
   z-index: 2;
+  top: 50%;
+  left: 50%;
   width: 26%;
   height: 26%;
+  transform: translate(-50%, -50%);
   border-radius: 50%;
   background: rgba(16, 23, 25, 0.34);
   content: "";
   pointer-events: none;
 }
 .square.is-legal.has-piece::after {
-  inset: 5px;
+  top: 5px;
+  right: 5px;
+  bottom: 5px;
+  left: 5px;
   width: auto;
   height: auto;
+  transform: none;
   border: 3.5px solid rgba(16, 23, 25, 0.42);
   background: transparent;
 }
 .square.is-hint-from {
-  box-shadow: inset 0 0 0 4px #f6e076;
+  outline: 4px solid #f6e076;
+  outline-offset: -4px;
   animation: hint-pulse 1.1s ease-in-out infinite;
 }
 @keyframes hint-pulse {
-  0%, 100% { box-shadow: inset 0 0 0 4px #f6e076; }
-  50% { box-shadow: inset 0 0 0 6px #d8f36a; }
+  0%, 100% { outline: 4px solid #f6e076; outline-offset: -4px; }
+  50% { outline: 6px solid #d8f36a; outline-offset: -6px; }
 }
 
 .square-feedback-badge {
@@ -271,7 +269,7 @@ button { cursor: pointer; }
   overflow: visible;
   pointer-events: none;
 }
-.hint-arrow path {
+.hint-arrow .hint-arrow-line {
   fill: none;
   stroke: rgba(246, 224, 118, 0.88);
   stroke-linecap: round;

@@ -12,6 +12,8 @@ import {
   expectedMoveUci,
   getProgressiveHint,
   getSolverColor,
+  isValidPieceMoveGeometry,
+  isValidPuzzleMoveSequence,
   tryPlayerMove,
   updateDailyStreak
 } from "../src/puzzle-engine.js";
@@ -126,6 +128,28 @@ describe("puzzle session lifecycle", () => {
     const result = tryPlayerMove(session, { from: "a1", to: "a7" });
     assert.equal(result.outcome, "solved");
     assert.equal(session.status, "solved");
+  });
+
+  test("rejects diagonal rook moves and corrupted puzzle sequences in validator and progressive hints", () => {
+    assert.equal(isValidPieceMoveGeometry("r", "a1", "a8"), true);
+    assert.equal(isValidPieceMoveGeometry("r", "a1", "d4"), false);
+    assert.equal(isValidPieceMoveGeometry("b", "c1", "f4"), true);
+    assert.equal(isValidPieceMoveGeometry("b", "c1", "c5"), false);
+
+    // Corrupted puzzle where a rook is told to travel diagonally a1->d4
+    const badFen = "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1";
+    assert.equal(isValidPuzzleMoveSequence(badFen, ["a1d4"]), false);
+    assert.equal(isValidPuzzleMoveSequence(badFen, ["a1a8"]), true);
+
+    const brokenSession = createPuzzleSession({
+      id: "broken-rook",
+      title: "Broken Rook",
+      fen: badFen,
+      moves: ["a1d4"],
+      hasSetupMove: false
+    });
+    assert.equal(getProgressiveHint(brokenSession, 1), null);
+    assert.equal(getProgressiveHint(brokenSession, 2), null);
   });
 });
 

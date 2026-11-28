@@ -53,6 +53,45 @@ function playUci(chess, uci) {
   }
 }
 
+export function isValidPieceMoveGeometry(pieceType, from, to) {
+  if (!pieceType || !from || !to || from.length !== 2 || to.length !== 2) return false;
+  const df = Math.abs(from.charCodeAt(0) - to.charCodeAt(0));
+  const dr = Math.abs(Number(from[1]) - Number(to[1]));
+  if (df === 0 && dr === 0) return false;
+  if (pieceType === "r") return df === 0 || dr === 0;
+  if (pieceType === "b") return df === dr;
+  if (pieceType === "q") return df === 0 || dr === 0 || df === dr;
+  if (pieceType === "n") return (df === 1 && dr === 2) || (df === 2 && dr === 1);
+  if (pieceType === "k") return (df <= 1 && dr <= 1) || (dr === 0 && df === 2);
+  if (pieceType === "p") return df <= 1 && dr >= 1 && dr <= 2;
+  return false;
+}
+
+export function isValidPuzzleMoveSequence(fen, moves) {
+  if (typeof fen !== "string" || !fen.trim() || !Array.isArray(moves) || moves.length === 0) {
+    return false;
+  }
+  let chess;
+  try {
+    chess = new Chess(fen);
+  } catch {
+    return false;
+  }
+  for (const uci of moves) {
+    if (typeof uci !== "string" || !/^[a-h][1-8][a-h][1-8][qrbn]?$/i.test(uci)) {
+      return false;
+    }
+    const from = uci.slice(0, 2).toLowerCase();
+    const to = uci.slice(2, 4).toLowerCase();
+    const piece = chess.get(from);
+    if (!piece || piece.color !== chess.turn()) return false;
+    if (!isValidPieceMoveGeometry(piece.type, from, to)) return false;
+    const played = playUci(chess, uci.toLowerCase());
+    if (!played) return false;
+  }
+  return true;
+}
+
 export function createPuzzleSession(puzzle) {
   const chess = new Chess(puzzle.fen);
   return {
@@ -156,11 +195,18 @@ export function applyOpponentReply(session) {
 
 export function getProgressiveHint(session, level = 1) {
   const uci = expectedMoveUci(session);
-  if (!uci || uci.length < 4) return null;
+  if (!uci || uci.length < 4 || !session?.chess) return null;
+  const from = uci.slice(0, 2).toLowerCase();
+  const to = uci.slice(2, 4).toLowerCase();
+  const piece = session.chess.get(from);
+  if (!piece || piece.color !== session.chess.turn()) return null;
+  if (!isValidPieceMoveGeometry(piece.type, from, to)) return null;
+  const isLegal = session.chess.moves({ square: from, verbose: true }).some((m) => m.to === to);
+  if (!isLegal) return null;
   if (level <= 1) {
-    return { level: 1, from: uci.slice(0, 2) };
+    return { level: 1, from };
   }
-  return { level: 2, from: uci.slice(0, 2), to: uci.slice(2, 4) };
+  return { level: 2, from, to };
 }
 
 export function computeEloDelta(userRating, puzzleRating, solvedClean) {

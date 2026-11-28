@@ -147,24 +147,16 @@ h2 { margin: 0; font-size: 19px; letter-spacing: -.035em; }
   font-size: clamp(26px, 5.4vw, 49px);
   color: #16211b;
 }
-.square.last-from::after, .square.last-to::after {
-  position: absolute;
-  z-index: 1;
-  inset: 0;
-  background: rgba(216, 243, 106, 0.48);
-  content: "";
-  pointer-events: none;
+.square.last-from {
+  box-shadow: inset 0 0 0 999px rgba(216, 243, 106, 0.26);
 }
-.square.last-from::after {
-  background: rgba(216, 243, 106, 0.26);
-}
-.square.last-to::after {
-  background: rgba(216, 243, 106, 0.45);
+.square.last-to {
+  box-shadow: inset 0 0 0 999px rgba(216, 243, 106, 0.45);
 }
 .square.freeplay { cursor: pointer; }
 .square.freeplay.is-selected::before { position: absolute; z-index: 2; inset: 5px; border: 3px solid #d8f36a; border-radius: 50%; content: ""; pointer-events: none; }
-.square.freeplay.is-legal::after { position: absolute; z-index: 2; width: 24%; height: 24%; border-radius: 50%; background: rgba(216, 243, 106, .78); content: ""; pointer-events: none; }
-.square.freeplay.is-legal.has-piece::after { inset: 5px; width: auto; height: auto; border: 3px solid rgba(216, 243, 106, .78); background: transparent; }
+.square.freeplay.is-legal::after { position: absolute; z-index: 2; top: 50%; left: 50%; width: 24%; height: 24%; transform: translate(-50%, -50%); border-radius: 50%; background: rgba(216, 243, 106, .78); content: ""; pointer-events: none; }
+.square.freeplay.is-legal.has-piece::after { top: 5px; right: 5px; bottom: 5px; left: 5px; width: auto; height: auto; transform: none; border: 3px solid rgba(216, 243, 106, .78); background: transparent; }
 .square:focus-visible { z-index: 2; outline: 3px solid var(--accent); outline-offset: -3px; }
 .square-quality { display: grid; position: absolute; z-index: 3; top: 3px; right: 4px; min-width: 23px; height: 23px; place-items: center; border: 1px solid rgba(22,33,27,.18); border-radius: 3px; background: rgba(243,245,239,.94); color: #17200e; font: 800 clamp(12px, 2.2vw, 16px) "Segoe UI", sans-serif; }
 .square-quality[data-category="blunder"], .square-quality[data-category="mistake"], .square-quality[data-category="inaccuracy"] { color: #8d2118; }

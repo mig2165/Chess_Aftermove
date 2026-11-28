@@ -1,4 +1,5 @@
 import { Chess } from "chess.js";
+import { isValidPuzzleMoveSequence } from "./puzzle-engine.js";
 
 const STORAGE_KEY = "blunderPuzzles";
 const DEFAULT_MAX_DECK = 40;
@@ -171,7 +172,8 @@ export function mergeBlunderDeck(existingDeck = [], newPuzzles = [], maxDeckSize
 export async function loadBlunderDeck() {
   if (typeof chrome === "undefined" || !chrome.storage?.local) return [];
   const stored = await chrome.storage.local.get([STORAGE_KEY]).catch(() => ({}));
-  return Array.isArray(stored[STORAGE_KEY]) ? stored[STORAGE_KEY] : [];
+  if (!Array.isArray(stored[STORAGE_KEY])) return [];
+  return stored[STORAGE_KEY].filter((p) => p && isValidPuzzleMoveSequence(p.fen, p.moves));
 }
 
 export async function saveBlunderDeck(deck) {

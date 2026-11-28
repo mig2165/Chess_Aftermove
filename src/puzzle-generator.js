@@ -1,6 +1,6 @@
 import { Chess } from "chess.js";
 import { scoreFromInfo, whiteScore } from "./engine-logic.js";
-import { dateKeyToOrdinal, mulberry32 } from "./puzzle-engine.js";
+import { dateKeyToOrdinal, isValidPuzzleMoveSequence, mulberry32 } from "./puzzle-engine.js";
 
 const PIECE_VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
 const PIECE_NAMES = {
@@ -77,6 +77,7 @@ function playUciMove(chess, uci) {
 export function createStockfishWorkerEngine(workerUrl) {
   const worker = new Worker(workerUrl);
   let waiter = null;
+  let needsSync = false;
 
   worker.addEventListener("message", (event) => {
     const line = typeof event.data === "string" ? event.data.trim() : String(event.data).trim();
@@ -122,25 +123,37 @@ export function createStockfishWorkerEngine(workerUrl) {
       await readyPromise;
     },
 
-    analyzeNodes(fen, nodes, timeoutMs = 5000) {
+    async analyzeNodes(fen, nodes, timeoutMs = 5000) {
+      if (needsSync) {
+        needsSync = false;
+        try {
+          const syncPromise = waitFor((l) => l === "readyok", 3000);
+          send("isready");
+          await syncPromise;
+        } catch {
+          return {};
+        }
+      }
+
       return new Promise((resolve) => {
         const lines = {};
         const turn = fen.split(/\s+/)[1] || "w";
         const timer = setTimeout(() => {
           waiter = null;
+          needsSync = true;
           try {
             send("stop");
           } catch {
             // Worker already stopped
           }
-          resolve(lines);
+          resolve({});
         }, timeoutMs);
 
         waiter = (line, error) => {
           if (error) {
             clearTimeout(timer);
             waiter = null;
-            resolve(lines);
+            resolve({});
             return;
           }
           if (line.startsWith("info ") && line.includes(" score ") && line.includes(" pv ")) {
@@ -569,6 +582,7 @@ export async function forgeSinglePuzzle(
           || seed.kind === "endgame";
 
         if (requireRich && !isRich) continue;
+        if (!isValidPuzzleMoveSequence(fenBefore, moves)) continue;
 
         const { title, themes, rating } = classifyGeneratedPuzzle(fenBefore, moves, {
           kind: seed.kind,
@@ -639,7 +653,7 @@ export async function forgeDailySet(
   await Promise.all(pool.map((engine) => runWorker(engine)));
   return {
     date: dateKey,
-    version: 2,
+    version: 3,
     puzzles
   };
 }

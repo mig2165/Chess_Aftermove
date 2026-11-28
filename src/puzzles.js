@@ -129,6 +129,24 @@ function buildReplayStates(puzzle) {
   return states;
 }
 
+function buildReplayStatesFromPlayed(currentSession) {
+  const states = [];
+  const c = new Chess(currentSession.puzzle.fen);
+  states.push({ fen: c.fen(), lastMove: null, san: null });
+  for (const played of currentSession.playedMoves || []) {
+    try {
+      const m = c.move(played.promotion
+        ? { from: played.from, to: played.to, promotion: played.promotion }
+        : { from: played.from, to: played.to });
+      if (!m) break;
+      states.push({ fen: c.fen(), lastMove: { from: m.from, to: m.to }, san: m.san });
+    } catch {
+      break;
+    }
+  }
+  return states.length > 1 ? states : buildReplayStates(currentSession.puzzle);
+}
+
 function legalDestinationsFrom(chess, fromSquare) {
   if (!fromSquare) return new Map();
   const map = new Map();
@@ -139,8 +157,12 @@ function legalDestinationsFrom(chess, fromSquare) {
   return map;
 }
 
-function appendHintArrow(fromSq, toSq) {
+function appendHintArrow(fromSq, toSq, displayChess) {
   if (!fromSq || !toSq) return;
+  if (displayChess) {
+    const legal = displayChess.moves({ square: fromSq, verbose: true }).some((m) => m.to === toSq);
+    if (!legal) return;
+  }
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("class", "hint-arrow");
   svg.setAttribute("viewBox", "0 0 100 100");
@@ -170,6 +192,7 @@ function appendHintArrow(fromSq, toSq) {
   const endY = y2 - (dy / len) * 2.5;
 
   const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  line.setAttribute("class", "hint-arrow-line");
   line.setAttribute("d", `M ${x1} ${y1} L ${endX.toFixed(2)} ${endY.toFixed(2)}`);
   svg.append(line);
   boardEl.append(svg);
@@ -273,8 +296,8 @@ function renderBoard() {
   }
 
   boardEl.replaceChildren(...cells);
-  if (hintState?.from && hintState?.to) {
-    appendHintArrow(hintState.from, hintState.to);
+  if (hintState?.from && hintState?.to && canInteract) {
+    appendHintArrow(hintState.from, hintState.to, displayChess);
   }
 
   // Update step controls
@@ -635,19 +658,21 @@ function askPromotion(color) {
 
 async function handlePlayerMove(from, to) {
   if (!session || session.status !== "playing" || animatingReply || solutionRevealed) return;
-  const legal = legalDestinationsFrom(session.chess, from);
+  const activeSession = session;
+  const legal = legalDestinationsFrom(activeSession.chess, from);
   const candidate = legal.get(to);
   if (!candidate) return;
 
   let promotion = "q";
   if (candidate.piece === "p" && (to[1] === "8" || to[1] === "1")) {
     promotion = await askPromotion(candidate.color);
+    if (session !== activeSession || session.status !== "playing") return;
   }
 
   selectedSquare = "";
   hintState = null;
 
-  const res = tryPlayerMove(session, { from, to, promotion });
+  const res = tryPlayerMove(activeSession, { from, to, promotion });
   if (res.outcome === "illegal") {
     renderBoard();
     return;
@@ -666,9 +691,10 @@ async function handlePlayerMove(from, to) {
     });
     renderBoard();
     await recordFailurePenaltyIfNeeded();
+    if (session !== activeSession) return;
     renderSidebar();
     scheduleTimer(() => {
-      if (feedbackMarker?.square === to && feedbackMarker?.type === "bad") {
+      if (session === activeSession && feedbackMarker?.square === to && feedbackMarker?.type === "bad") {
         feedbackMarker = null;
         renderBoard();
       }
@@ -680,17 +706,18 @@ async function handlePlayerMove(from, to) {
   feedbackMarker = { square: to, type: "good" };
   if (res.outcome === "solved") {
     playSound("solved");
-    replayStates = buildReplayStates(session.puzzle);
-    replayStep = Math.min(session.moveIndex, replayStates.length - 1);
+    replayStates = buildReplayStatesFromPlayed(activeSession);
+    replayStep = replayStates.length - 1;
     setBanner({
       state: "solved",
       title: "Puzzle Solved!",
-      subtitle: `${session.puzzle.title} · Great calculation`,
-      feedback: session.attempts === 0 && session.hintsUsed === 0
+      subtitle: `${activeSession.puzzle.title} · Great calculation`,
+      feedback: activeSession.attempts === 0 && activeSession.hintsUsed === 0
         ? "Clean solve on the first attempt!"
         : "Solved! Review the full tactical line or jump to the next puzzle."
     });
     await recordSolveOutcome();
+    if (session !== activeSession) return;
     renderBoard();
     renderSidebar();
     return;
@@ -708,7 +735,8 @@ async function handlePlayerMove(from, to) {
   renderSidebar();
 
   scheduleTimer(async () => {
-    const replyRes = applyOpponentReply(session);
+    if (session !== activeSession) return;
+    const replyRes = applyOpponentReply(activeSession);
     animatingReply = false;
     feedbackMarker = null;
     if (replyRes.replyMove) {
@@ -716,17 +744,18 @@ async function handlePlayerMove(from, to) {
     }
     if (replyRes.solved) {
       playSound("solved");
-      replayStates = buildReplayStates(session.puzzle);
+      replayStates = buildReplayStatesFromPlayed(activeSession);
       replayStep = replayStates.length - 1;
       await recordSolveOutcome();
+      if (session !== activeSession) return;
       setBanner({
         state: "solved",
         title: "Puzzle Solved!",
-        subtitle: session.puzzle.title,
+        subtitle: activeSession.puzzle.title,
         feedback: "Line complete!"
       });
     } else {
-      const solver = getSolverColor(session);
+      const solver = getSolverColor(activeSession);
       setBanner({
         state: "playing",
         title: solver === "w" ? "White to Move" : "Black to Move",
@@ -813,24 +842,32 @@ function loadPuzzleAtIndex(index) {
 }
 
 async function revealSolution() {
-  if (!session || animatingReply || session.status === "solved") return;
+  if (!session || animatingReply || session.status !== "playing") return;
+  const activeSession = session;
   await recordFailurePenaltyIfNeeded();
+  if (session !== activeSession) return;
   solutionRevealed = true;
+  selectedSquare = "";
   hintState = null;
   feedbackMarker = null;
-  replayStates = buildReplayStates(session.puzzle);
-  const full = new Chess(session.puzzle.fen);
-  for (const uci of session.puzzle.moves) {
+  replayStates = buildReplayStates(activeSession.puzzle);
+  const full = new Chess(activeSession.puzzle.fen);
+  for (const uci of activeSession.puzzle.moves) {
     const promo = uci[4]?.toLowerCase();
-    full.move(promo ? { from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: promo } : { from: uci.slice(0, 2), to: uci.slice(2, 4) });
+    try {
+      const m = full.move(promo ? { from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: promo } : { from: uci.slice(0, 2), to: uci.slice(2, 4) });
+      if (!m) break;
+    } catch {
+      break;
+    }
   }
-  session.chess = full;
-  session.status = "solved";
-  replayStep = replayStates.length - 1;
+  activeSession.chess = full;
+  activeSession.status = "solved";
+  replayStep = Math.max(0, replayStates.length - 1);
   setBanner({
     state: "solved",
     title: "Solution Revealed",
-    subtitle: session.puzzle.title,
+    subtitle: activeSession.puzzle.title,
     feedback: "Use ◀ and ▶ below the board to step through every move of the winning line."
   });
   renderBoard();

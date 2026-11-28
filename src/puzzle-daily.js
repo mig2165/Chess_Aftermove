@@ -1,6 +1,6 @@
-import { getLocalDateKey } from "./puzzle-engine.js";
+import { getLocalDateKey, isValidPuzzleMoveSequence } from "./puzzle-engine.js";
 
-export const DAILY_CACHE_VERSION = 2;
+export const DAILY_CACHE_VERSION = 3;
 export const DAILY_PUZZLE_COUNT = 10;
 
 export const DEFAULT_PUZZLE_PROFILE = {
@@ -25,10 +25,13 @@ export async function loadCachedDailySet(dateKey = getLocalDateKey()) {
     && Array.isArray(cached.puzzles)
     && cached.puzzles.length === DAILY_PUZZLE_COUNT
   ) {
+    const validatedPuzzles = cached.puzzles.map((p) => (
+      p && isValidPuzzleMoveSequence(p.fen, p.moves) ? p : null
+    ));
     return {
       date: dateKey,
       version: DAILY_CACHE_VERSION,
-      puzzles: cached.puzzles,
+      puzzles: validatedPuzzles,
       progress: cached.progress || {},
       profile
     };
