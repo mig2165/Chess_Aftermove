@@ -41,7 +41,8 @@ function renderPopupPuzzles(dailySet) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "popup-slot-pill";
-    if (slot.status === "solved") button.classList.add("is-solved");
+    if (!slot.ready) button.classList.add("is-forging");
+    else if (slot.status === "solved") button.classList.add("is-solved");
     else if (slot.status === "assisted") button.classList.add("is-assisted");
     else if (slot.status === "failed") button.classList.add("is-failed");
     button.textContent = String(slot.index + 1);

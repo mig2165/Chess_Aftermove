@@ -9,6 +9,7 @@ import { getLocalDateKey } from "./puzzle-engine.js";
 import { loadCachedDailySet, summarizeDailyState } from "./puzzle-daily.js";
 import { extractBlunderPuzzles, loadBlunderDeck, mergeBlunderDeck, saveBlunderDeck } from "./blunder-puzzles.js";
 import { createGameHistoryEntry, loadGameHistory, saveGameHistory, summarizeHistoryTrends, upsertGameHistory } from "./game-history.js";
+import { mountRatingPromptToast, recordPositiveMilestone } from "./rating-prompt.js";
 
 const $ = (selector) => document.querySelector(selector);
 const analyzeButton = $("#analyze-button");
@@ -270,6 +271,11 @@ async function persistReviewedGameAndBlunders(result, depth) {
     } else if (banner) {
       banner.hidden = true;
     }
+
+    const { shouldPrompt } = await recordPositiveMilestone("review");
+    if (shouldPrompt) {
+      mountRatingPromptToast({ context: "review" });
+    }
   } catch {
     // Non-fatal persistence error
   }
@@ -277,6 +283,10 @@ async function persistReviewedGameAndBlunders(result, depth) {
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
+  if (changes.supabaseSession) {
+    const navAcc = $("#nav-account-tab");
+    if (navAcc) navAcc.textContent = changes.supabaseSession.newValue?.user ? "Profile" : "Account";
+  }
   if (changes.dailyPuzzles || changes.puzzleProfile) {
     refreshReviewPuzzles().catch(() => {});
   }
@@ -589,8 +599,28 @@ function tacticalExplanation(entry) {
   return parts.join(" ");
 }
 
+function startPositionMeta() {
+  const baseFen = positions[0] || "";
+  const parts = baseFen.trim().split(/\s+/);
+  const initialTurn = parts[1] === "b" ? "b" : "w";
+  const parsedMove = Number(parts[5]);
+  const initialFullMove = Number.isFinite(parsedMove) && parsedMove >= 1 ? parsedMove : 1;
+  return { initialTurn, initialFullMove };
+}
+
+function plyMoveMeta(ply) {
+  const { initialTurn, initialFullMove } = startPositionMeta();
+  const offset = initialTurn === "b" ? 1 : 0;
+  const zeroBased = Math.max(0, ply - 1) + offset;
+  const fullMove = initialFullMove + Math.floor(zeroBased / 2);
+  const turn = zeroBased % 2 === 1 ? "b" : "w";
+  return { fullMove, turn };
+}
+
 function moveNumber(entry) {
-  return `${Math.ceil(entry.ply / 2)}${entry.turn === "b" ? "..." : "."} ${entry.actualSan}`;
+  const { fullMove } = plyMoveMeta(entry.ply);
+  const isBlack = (entry.turn || plyMoveMeta(entry.ply).turn) === "b";
+  return `${fullMove}${isBlack ? "..." : "."} ${entry.actualSan}`;
 }
 
 const pieceGlyph = {
@@ -694,12 +724,10 @@ function renderBoard() {
   if (arrowMove && !inContinuationPreview) {
     const arrowFrom = arrowMove.slice(0, 2);
     const pieceAtFrom = position.get(arrowFrom);
-    if (!pieceAtFrom) {
-      const prevPosition = new Chess(positions[selectedPly - 1] || new Chess().fen());
-      const orig = prevPosition.get(arrowFrom);
-      if (orig) {
-        originGhost = { square: arrowFrom, piece: orig };
-      }
+    const prevPosition = new Chess(positions[selectedPly - 1] || new Chess().fen());
+    const orig = prevPosition.get(arrowFrom);
+    if (orig && (!pieceAtFrom || pieceAtFrom.color !== orig.color || pieceAtFrom.type !== orig.type)) {
+      originGhost = { square: arrowFrom, piece: orig };
     }
   }
 
@@ -746,7 +774,7 @@ function renderBoard() {
       const activeTheme = PIECE_THEMES[currentPieceTheme] || PIECE_THEMES.modern;
       if (piece) {
         if (activeTheme.isGlyph) {
-          cell.classList.add("theme-classic");
+          cell.classList.add("theme-classic", piece.color === "w" ? "piece-white" : "piece-black");
           cell.textContent = pieceGlyph[piece.color + piece.type] || "";
         } else {
           const svgStr = activeTheme[piece.color + piece.type];
@@ -759,7 +787,7 @@ function renderBoard() {
         const ghost = document.createElement("span");
         ghost.className = "square-ghost-origin";
         if (activeTheme.isGlyph) {
-          ghost.classList.add("theme-classic");
+          ghost.classList.add("theme-classic", originGhost.piece.color === "w" ? "piece-white" : "piece-black");
           ghost.textContent = pieceGlyph[originGhost.piece.color + originGhost.piece.type];
         } else {
           const gSvg = activeTheme[originGhost.piece.color + originGhost.piece.type];
@@ -808,18 +836,27 @@ function renderBoard() {
     }
   }
 
+  const selectedMeta = selectedPly > 0 ? plyMoveMeta(selectedPly) : null;
   $("#move-position").textContent = freeplay
     ? `Freeplay · ${whatIfGame.turn() === "w" ? "White" : "Black"} to move`
     : inContinuationPreview
     ? `Best continuation (${previewStepData.stepNumber} of ${continuation.length}) · ${previewStepData.san}`
     : selectedPly === 0
     ? "Start position"
-    : `${Math.ceil(selectedPly / 2)}${selectedPly % 2 ? "." : "..."} ${gameHistory[selectedPly - 1].san} · ${selectedPly} of ${gameHistory.length}`;
+    : `${selectedMeta.fullMove}${selectedMeta.turn === "b" ? "..." : "."} ${gameHistory[selectedPly - 1].san} · ${selectedPly} of ${gameHistory.length}`;
 }
 
 function appendBestArrow(boardElement, uciMove) {
   const from = uciMove.slice(0, 2);
   const to = uciMove.slice(2, 4);
+  const [x1, y1] = boardPoint(from, boardFlipped).split(",").map(Number);
+  const [x2, y2] = boardPoint(to, boardFlipped).split(",").map(Number);
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const endX = x2 - (dx / len) * 2.6;
+  const endY = y2 - (dy / len) * 2.6;
+
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.classList.add("best-arrow");
   svg.setAttribute("viewBox", "0 0 100 100");
@@ -840,7 +877,7 @@ function appendBestArrow(boardElement, uciMove) {
   defs.append(marker);
   const line = document.createElementNS(svg.namespaceURI, "path");
   line.setAttribute("class", "arrow-line");
-  line.setAttribute("d", `M ${boardPoint(from, boardFlipped)} L ${boardPoint(to, boardFlipped)}`);
+  line.setAttribute("d", `M ${x1} ${y1} L ${endX.toFixed(2)} ${endY.toFixed(2)}`);
   line.setAttribute("marker-end", "url(#best-arrowhead)");
   svg.append(defs, line);
   boardElement.append(svg);
@@ -916,7 +953,7 @@ function renderSelectedMovePanel() {
       const chip = document.createElement("button");
       chip.type = "button";
       chip.className = `best-line-chip ${bestSequenceStep === step.stepNumber ? "is-active" : ""}`;
-      const moveNum = Math.ceil((selectedPly + idx) / 2);
+      const { fullMove: moveNum } = plyMoveMeta(selectedPly + idx);
       const isWhite = step.color === "w";
       const prefix = isWhite ? `${moveNum}. ` : idx === 0 ? `${moveNum}... ` : "";
       chip.textContent = `${prefix}${step.san}`;
@@ -1264,42 +1301,62 @@ function playMoveCue(ply) {
   }
 }
 
-function renderMoveList(analysis) {
+function renderMoveList(analysis = []) {
   const list = $("#move-list");
   const cells = [];
-  for (let index = 0; index < gameHistory.length; index += 2) {
+  const { initialTurn, initialFullMove } = startPositionMeta();
+  const startOffset = initialTurn === "b" ? 1 : 0;
+  const totalSlots = gameHistory.length + startOffset;
+
+  for (let rowStart = 0; rowStart < totalSlots; rowStart += 2) {
     const number = document.createElement("span");
     number.className = "move-number";
-    number.textContent = `${Math.floor(index / 2) + 1}.`;
+    number.textContent = `${initialFullMove + Math.floor(rowStart / 2)}.`;
     cells.push(number);
-    for (const offset of [0, 1]) {
-      const entry = analysis[index + offset];
+
+    for (const colOffset of [0, 1]) {
+      const slot = rowStart + colOffset;
+      const histIndex = slot - startOffset;
       const cell = document.createElement("div");
       cell.className = "move-cell";
-      if (entry) {
+
+      if (histIndex < 0) {
+        const dots = document.createElement("span");
+        dots.className = "move-number";
+        dots.textContent = "…";
+        cell.append(dots);
+      } else if (histIndex < gameHistory.length) {
+        const ply = histIndex + 1;
+        const entry = analysis[histIndex];
         const move = document.createElement("button");
         move.className = "move-token";
         move.type = "button";
-        move.dataset.ply = String(entry.ply);
-        move.dataset.category = entry.checkmate ? "checkmate" : entry.category || "good";
+        move.dataset.ply = String(ply);
         move.setAttribute("aria-current", "false");
-        const mark = moveMark(entry.category, entry.checkmate);
-        move.title = `${mark.label} move`;
-        move.setAttribute("aria-label", `${gameHistory[index + offset].san}, ${mark.label}`);
-        move.addEventListener("click", () => jumpToPly(entry.ply));
+        move.addEventListener("click", () => jumpToPly(ply));
+
         const san = document.createElement("span");
-        san.textContent = gameHistory[index + offset].san;
+        san.textContent = gameHistory[histIndex].san;
         move.append(san);
-        const icon = document.createElement("span");
-        icon.className = "move-icon";
-        icon.setAttribute("aria-hidden", "true");
-        icon.textContent = mark.icon;
-        move.append(icon);
-        if (entry.checkmate) {
-          const tag = document.createElement("span");
-          tag.className = "move-tag";
-          tag.textContent = "MATE";
-          move.append(tag);
+
+        if (entry) {
+          move.dataset.category = entry.checkmate ? "checkmate" : entry.category || "good";
+          const mark = moveMark(entry.category, entry.checkmate);
+          move.title = `${mark.label} move`;
+          move.setAttribute("aria-label", `${gameHistory[histIndex].san}, ${mark.label}`);
+          const icon = document.createElement("span");
+          icon.className = "move-icon";
+          icon.setAttribute("aria-hidden", "true");
+          icon.textContent = mark.icon;
+          move.append(icon);
+          if (entry.checkmate) {
+            const tag = document.createElement("span");
+            tag.className = "move-tag";
+            tag.textContent = "MATE";
+            move.append(tag);
+          }
+        } else {
+          move.setAttribute("aria-label", gameHistory[histIndex].san);
         }
         cell.append(move);
       }
@@ -2020,8 +2077,10 @@ async function initialize() {
   }
   const state = await chrome.storage.local.get([
     "reviewPgn", "recording", "moveSounds", "aiEnabled", "aiKey", "aiModel", "aiProvider", "analysisDepth",
-    "boardPieceTheme", "boardColorTheme"
+    "boardPieceTheme", "boardColorTheme", "supabaseSession"
   ]);
+  const navAcc = $("#nav-account-tab");
+  if (navAcc) navAcc.textContent = state.supabaseSession?.user ? "Profile" : "Account";
   pgn = state.reviewPgn || "";
   gameLocked = Boolean(state.recording);
   moveSoundsEnabled = state.moveSounds !== false;
@@ -2073,10 +2132,14 @@ async function initialize() {
       positions.push(replay.fen());
     }
     selectedPly = gameHistory.length;
-    renderMatchBanner(headers);
-    renderBoard();
     pgnValid = true;
-    renderSelectedMovePanel();
+    renderMatchBanner(headers);
+    if (!gameLocked) {
+      renderMoveList([]);
+    } else {
+      renderBoard();
+      renderSelectedMovePanel();
+    }
     $("#review-summary").textContent = detectedOpening
       ? `${gameHistory.length} half-moves ready · ${detectedOpening.eco ? `${detectedOpening.eco} ` : ""}${detectedOpening.name}`
       : `${gameHistory.length} half-moves ready for local Stockfish review.`;

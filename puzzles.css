@@ -191,6 +191,16 @@ button { cursor: pointer; }
   font-size: clamp(26px, 5.4vw, 49px);
   color: #16211b;
 }
+.square.theme-classic.piece-white,
+.drag-ghost.theme-classic.piece-white {
+  color: #f8faf5;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.88), 0 0 1px #000;
+}
+.square.theme-classic.piece-black,
+.drag-ghost.theme-classic.piece-black {
+  color: #141b17;
+  text-shadow: 0 0 2px rgba(255, 255, 255, 0.72), 0 1px 2px rgba(255, 255, 255, 0.42);
+}
 
 .square.last-from {
   box-shadow: inset 0 0 0 999px rgba(216, 243, 106, 0.28);

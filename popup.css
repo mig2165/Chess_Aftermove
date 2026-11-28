@@ -201,6 +201,10 @@ button:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px soli
   border-color: #ca3431;
   color: #ff9c92;
 }
+.popup-slot-pill.is-forging {
+  opacity: 0.62;
+  border-style: dashed;
+}
 .popup-puzzles-btn {
   width: 100%;
   min-height: 36px;
@@ -208,6 +212,13 @@ button:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px soli
   font-size: 11px;
   color: var(--accent);
   border-color: #4f6246;
+}
+.account-cta-row {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.popup-auth-btn {
+  margin-top: 0;
 }
 
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; clip-path: inset(50%); }

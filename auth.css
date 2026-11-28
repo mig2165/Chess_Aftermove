@@ -77,6 +77,14 @@ button { cursor: pointer; }
 }
 .nav-tab:hover { color: #f3f5ef; background: rgba(255, 255, 255, 0.05); }
 .nav-tab.is-active { background: var(--accent); color: #17200e; }
+.nav-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(216, 243, 106, 0.15);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 800;
+}
 
 .auth-banner {
   margin-top: 20px;

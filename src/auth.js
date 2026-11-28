@@ -6,7 +6,7 @@ import {
   parseVerificationLinkOrToken
 } from "./supabase-auth.js";
 import { summarizeHistoryTrends } from "./game-history.js";
-import { DEFAULT_PUZZLE_PROFILE } from "./puzzle-daily.js";
+import { DEFAULT_PUZZLE_PROFILE, loadCachedDailySet, summarizeDailyState } from "./puzzle-daily.js";
 
 const $ = (selector) => document.querySelector(selector);
 const authClient = createSupabaseAuthClient();
@@ -689,12 +689,23 @@ if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
   });
 }
 
+async function refreshNavPuzzleBadge() {
+  const badge = $("#nav-puzzle-badge");
+  if (!badge) return;
+  const dailySet = await loadCachedDailySet().catch(() => null);
+  if (dailySet) {
+    const summary = summarizeDailyState(dailySet);
+    badge.textContent = `${summary.solvedCount}/${summary.total}`;
+  }
+}
+
 async function init() {
   const params = new URLSearchParams(window.location.search);
   const requestedTab = params.get("tab");
   if (requestedTab === "signup" || requestedTab === "verify" || requestedTab === "recover") {
     setTab(requestedTab);
   }
+  refreshNavPuzzleBadge().catch(() => {});
   await handleUrlAuthCallback();
   await renderAuthState();
   const session = await authClient.getSession();

@@ -15,6 +15,7 @@ import {
 import { loadCachedDailySet, saveDailyProgress, summarizeDailyState } from "./puzzle-daily.js";
 import { createStockfishWorkerEngine, forgeDailySet } from "./puzzle-generator.js";
 import { loadBlunderDeck, saveBlunderDeck } from "./blunder-puzzles.js";
+import { mountRatingPromptToast, recordPositiveMilestone } from "./rating-prompt.js";
 
 const $ = (selector) => document.querySelector(selector);
 const boardEl = $("#puzzle-board");
@@ -227,7 +228,7 @@ function renderBoard() {
         cell.disabled = true;
         if (piece) {
           if (activeTheme.isGlyph) {
-            cell.classList.add("theme-classic");
+            cell.classList.add("theme-classic", piece.color === "w" ? "piece-white" : "piece-black");
             cell.textContent = pieceGlyph[piece.color + piece.type] || "";
           } else {
             const svgStr = activeTheme[piece.color + piece.type];
@@ -273,7 +274,7 @@ function renderBoard() {
 
       if (piece) {
         if (activeTheme.isGlyph) {
-          cell.classList.add("theme-classic");
+          cell.classList.add("theme-classic", piece.color === "w" ? "piece-white" : "piece-black");
           cell.textContent = pieceGlyph[piece.color + piece.type] || "";
         } else {
           const svgStr = activeTheme[piece.color + piece.type];
@@ -630,12 +631,30 @@ async function recordSolveOutcome() {
     if (totalDone === dailySet.puzzles.length) {
       dailySet.profile.completedDays = (dailySet.profile.completedDays || 0) + 1;
     }
+    recordPositiveMilestone("puzzle")
+      .then(({ shouldPrompt }) => {
+        if (shouldPrompt) mountRatingPromptToast({ context: "puzzle" });
+      })
+      .catch(() => {});
   }
 
   await saveDailyProgress(dailySet.date, dailySet.puzzles, dailySet.progress, dailySet.profile);
 }
 
+let cancelPendingPromotion = null;
+
+function dismissPromotionModal() {
+  if (cancelPendingPromotion) {
+    const fn = cancelPendingPromotion;
+    cancelPendingPromotion = null;
+    fn();
+  }
+  const modal = $("#promotion-modal");
+  if (modal) modal.hidden = true;
+}
+
 function askPromotion(color) {
+  dismissPromotionModal();
   const modal = $("#promotion-modal");
   const glyphs = color === "w"
     ? { q: "♕ Queen", r: "♖ Rook", b: "♗ Bishop", n: "♘ Knight" }
@@ -650,7 +669,13 @@ function askPromotion(color) {
       if (!btn) return;
       modal.hidden = true;
       modal.removeEventListener("click", onClick);
+      cancelPendingPromotion = null;
       resolve(btn.dataset.piece);
+    };
+    cancelPendingPromotion = () => {
+      modal.hidden = true;
+      modal.removeEventListener("click", onClick);
+      resolve(null);
     };
     modal.addEventListener("click", onClick);
   });
@@ -666,7 +691,7 @@ async function handlePlayerMove(from, to) {
   let promotion = "q";
   if (candidate.piece === "p" && (to[1] === "8" || to[1] === "1")) {
     promotion = await askPromotion(candidate.color);
-    if (session !== activeSession || session.status !== "playing") return;
+    if (!promotion || session !== activeSession || session.status !== "playing") return;
   }
 
   selectedSquare = "";
@@ -770,6 +795,8 @@ async function handlePlayerMove(from, to) {
 
 function loadPuzzleAtIndex(index) {
   clearPendingTimers();
+  removeDragGhost();
+  dismissPromotionModal();
   animatingReply = false;
   selectedSquare = "";
   hintState = null;
@@ -982,7 +1009,7 @@ window.addEventListener("pointermove", (e) => {
     ghost.style.height = `${dragState.size * 0.9}px`;
     const activeTheme = PIECE_THEMES[currentPieceTheme] || PIECE_THEMES.modern;
     if (activeTheme.isGlyph) {
-      ghost.classList.add("theme-classic");
+      ghost.classList.add("theme-classic", dragState.piece.color === "w" ? "piece-white" : "piece-black");
       ghost.textContent = pieceGlyph[dragState.piece.color + dragState.piece.type] || "";
     } else {
       ghost.innerHTML = activeTheme[dragState.piece.color + dragState.piece.type] || "";
@@ -1018,8 +1045,13 @@ window.addEventListener("pointerup", (e) => {
   }
 });
 
+window.addEventListener("pointercancel", removeDragGhost);
+window.addEventListener("blur", removeDragGhost);
+
 function loadBlunderAtIndex(index) {
   clearPendingTimers();
+  removeDragGhost();
+  dismissPromotionModal();
   animatingReply = false;
   selectedSquare = "";
   hintState = null;
@@ -1274,10 +1306,20 @@ async function startDailyForge(priorityIndex = 0) {
 
 async function init() {
   if (typeof chrome !== "undefined" && chrome.storage?.local) {
-    const prefs = await chrome.storage.local.get(["boardPieceTheme", "boardColorTheme", "moveSounds"]).catch(() => ({}));
+    const prefs = await chrome.storage.local
+      .get(["boardPieceTheme", "boardColorTheme", "moveSounds", "supabaseSession"])
+      .catch(() => ({}));
     currentPieceTheme = prefs.boardPieceTheme || "modern";
     currentBoardTheme = prefs.boardColorTheme || "sage";
     moveSoundsEnabled = prefs.moveSounds !== false;
+    const navAcc = $("#nav-account-tab");
+    if (navAcc) navAcc.textContent = prefs.supabaseSession?.user ? "Profile" : "Account";
+
+    chrome.storage.onChanged?.addListener((changes, area) => {
+      if (area === "local" && changes.supabaseSession && navAcc) {
+        navAcc.textContent = changes.supabaseSession.newValue?.user ? "Profile" : "Account";
+      }
+    });
   }
   if (pieceSelect) pieceSelect.value = currentPieceTheme;
   if (colorSelect) colorSelect.value = currentBoardTheme;

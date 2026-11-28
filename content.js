@@ -510,7 +510,7 @@ import { terminalResultFromTexts } from "./src/terminal-result.js";
     document.documentElement.appendChild(host);
   }
 
-  async function finalizeGame(result, autoOpen = false) {
+  async function finalizeGame(result, autoOpen = false, preFetchedPgn = null) {
     if (finalizing) return true;
     finalizing = true;
     active = false;
@@ -520,11 +520,11 @@ import { terminalResultFromTexts } from "./src/terminal-result.js";
 
     captureMoves();
 
-    let pgn = null;
+    let pgn = preFetchedPgn || null;
     const gameId = detectGameId();
 
     // 1. Try official callback endpoint (instant same-origin on chess.com)
-    if (gameId) {
+    if (!pgn && gameId) {
       try {
         const callbackPgn = await fetchCallbackGamePgn(gameId);
         if (callbackPgn) pgn = callbackPgn;
@@ -719,7 +719,7 @@ import { terminalResultFromTexts } from "./src/terminal-result.js";
           try {
             const callbackPgn = await fetchCallbackGamePgn(gameId);
             if (callbackPgn && !callbackPgn.includes('[Result "*"]')) {
-              await finalizeGame("*", shouldOpen);
+              await finalizeGame("*", shouldOpen, callbackPgn);
               return { ok: true };
             }
           } catch {}
@@ -732,7 +732,7 @@ import { terminalResultFromTexts } from "./src/terminal-result.js";
           if (user) {
             const officialPgn = await fetchRecentOfficialPgn(user, gameId);
             if (officialPgn && !officialPgn.includes('[Result "*"]')) {
-              await finalizeGame("*", shouldOpen);
+              await finalizeGame("*", shouldOpen, officialPgn);
               return { ok: true };
             }
           }
