@@ -505,12 +505,49 @@ test("book moves, winning-position Win% fairness, misses, and great moves classi
   assert.equal(missMove.category, "miss");
 });
 
-test("playerAccuracy scores book moves at 100% and uses winLoss when available", () => {
-  const acc = playerAccuracy([
+test("playerAccuracy scores book/crushing simplification fairly while strictly punishing 800-Elo blunders and garbage-time padding", () => {
+  // Clean book + winning simplification (+8.0 -> +7.2) stays > 90%
+  const cleanAcc = playerAccuracy([
     { turn: "w", category: "book", loss: 40, winLoss: 4 },
-    { turn: "w", category: "good", loss: 80, winLoss: 2 }
+    {
+      turn: "w",
+      category: "good",
+      loss: 80,
+      winLoss: 1.2,
+      beforeScore: { type: "cp", value: 800, turn: "w" },
+      afterScore: { type: "cp", value: -720, turn: "b" }
+    },
+    { turn: "w", category: "best", loss: 0, winLoss: 0 }
   ], "w");
-  assert.ok(acc > 95);
+  assert.ok(cleanAcc > 92, `Expected clean game > 92%, got ${cleanAcc}%`);
+
+  // Messy 25-move 800-Elo game: 3 book, 8 best, 6 good, 3 inaccuracies, 3 mistakes, 2 blunders
+  // Previously inflated to ~84.2% by simple arithmetic averaging — must now score strictly < 62%
+  const messyGame = [
+    ...Array.from({ length: 3 }, () => ({ turn: "w", category: "book", loss: 0, winLoss: 0 })),
+    ...Array.from({ length: 8 }, () => ({ turn: "w", category: "best", loss: 0, winLoss: 0 })),
+    ...Array.from({ length: 6 }, () => ({ turn: "w", category: "good", loss: 30, winLoss: 3 })),
+    ...Array.from({ length: 3 }, () => ({ turn: "w", category: "inaccuracy", loss: 90, winLoss: 8 })),
+    ...Array.from({ length: 3 }, () => ({ turn: "w", category: "mistake", loss: 170, winLoss: 15 })),
+    ...Array.from({ length: 2 }, () => ({ turn: "w", category: "blunder", loss: 350, winLoss: 28 }))
+  ];
+  const messyAcc = playerAccuracy(messyGame, "w");
+  assert.ok(messyAcc < 62, `Expected messy 2-blunder/3-mistake game < 62%, got ${messyAcc}%`);
+
+  // Even 10 garbage-time moves while down -8.0 cannot pad a blunderfest back above 65%
+  const paddedWithGarbageTime = [
+    ...messyGame,
+    ...Array.from({ length: 10 }, () => ({
+      turn: "w",
+      category: "good",
+      loss: 25,
+      winLoss: 0.4,
+      beforeScore: { type: "cp", value: -800, turn: "w" },
+      afterScore: { type: "cp", value: 825, turn: "b" }
+    }))
+  ];
+  const paddedAcc = playerAccuracy(paddedWithGarbageTime, "w");
+  assert.ok(paddedAcc < 65, `Expected garbage-time moves not to inflate score above 65%, got ${paddedAcc}%`);
 });
 
 test("isBadMove respects explicit good/book categories, adjacentMistakePly handles next/prev strings, and reflection checks castling ply", () => {

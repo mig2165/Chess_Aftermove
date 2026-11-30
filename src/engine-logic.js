@@ -56,25 +56,100 @@ export function moveWinLoss(beforeScore, afterScore, turn) {
 
 export function moveAccuracy(loss) {
   if (typeof loss !== "number" || isNaN(loss) || loss <= 0) return 100;
-  const raw = 103.1668 * Math.exp(-0.04354 * (loss / 10)) - 3.1669;
+  const raw = 103.1668 * Math.exp(-0.049 * (loss / 10)) - 3.1669;
   return Math.max(0, Math.min(100, Math.round(raw * 10) / 10));
 }
 
-export function moveWinAccuracy(winLoss) {
-  if (typeof winLoss !== "number" || isNaN(winLoss) || winLoss <= 0.5) return 100;
-  const raw = 103.1668 * Math.exp(-0.04354 * winLoss) - 3.1669;
+export function moveWinAccuracy(winLoss, cpLoss = null, { stillCrushing = false } = {}) {
+  const cleanWinLoss = typeof winLoss === "number" && !isNaN(winLoss) ? Math.max(0, winLoss) : 0;
+  const cleanCpLoss = typeof cpLoss === "number" && !isNaN(cpLoss) ? Math.max(0, cpLoss) : 0;
+
+  if (cleanWinLoss <= 0.15 && (stillCrushing || cleanCpLoss <= 10)) return 100;
+
+  // Prevent "free blunders" when Win% is already saturated (e.g. hanging pieces while down -4 or up +4),
+  // while still allowing clean simplification when overwhelmingly ahead (stillCrushing).
+  const cpWinEquiv = !stillCrushing && cleanCpLoss > 40
+    ? Math.min(45, (cleanCpLoss - 40) * 0.105)
+    : 0;
+  const effectiveLoss = Math.max(cleanWinLoss, cpWinEquiv);
+  if (effectiveLoss <= 0.15) return 100;
+
+  const raw = 103.1668 * Math.exp(-0.068 * effectiveLoss) - 3.1669;
   return Math.max(0, Math.min(100, Math.round(raw * 10) / 10));
 }
 
 export function playerAccuracy(entries, turn) {
-  const playerMoves = (entries || []).filter((e) => e.turn === turn && (typeof e.winLoss === "number" || typeof e.loss === "number"));
+  const playerMoves = (entries || []).filter(
+    (e) => e.turn === turn && (e.checkmate || e.category === "book" || typeof e.winLoss === "number" || typeof e.loss === "number")
+  );
   if (!playerMoves.length) return null;
-  const total = playerMoves.reduce((sum, e) => {
-    if (e.category === "book") return sum + 100;
-    if (typeof e.winLoss === "number") return sum + moveWinAccuracy(e.winLoss);
-    return sum + moveAccuracy(e.loss);
-  }, 0);
-  return Math.round((total / playerMoves.length) * 10) / 10;
+
+  let weightedSum = 0;
+  let harmonicDenom = 0;
+  let totalWeight = 0;
+
+  for (const e of playerMoves) {
+    let acc = 100;
+    let weight = 1.0;
+
+    if (e.category === "book") {
+      acc = 100;
+      // Book moves carry low weight so 4 memorized opening moves cannot pad a short blunderfest
+      weight = 0.25;
+    } else if (e.checkmate || e.category === "brilliant" || e.category === "excellent") {
+      acc = 100;
+      weight = 1.15;
+    } else {
+      const beforeWin = e.beforeScore ? moverWinPercent(e.beforeScore, turn) : 50;
+      const oppTurn = turn === "w" ? "b" : "w";
+      const afterWhiteCp = e.afterScore ? whiteScore(e.afterScore, e.afterScore.turn || oppTurn) : null;
+      const afterMoverCp = afterWhiteCp !== null ? (turn === "w" ? afterWhiteCp : -afterWhiteCp) : null;
+      const stillCrushing = afterMoverCp !== null && afterMoverCp >= 550 && (e.winLoss ?? 0) < 4.5;
+
+      if (typeof e.winLoss === "number") {
+        acc = moveWinAccuracy(e.winLoss, e.loss, { stillCrushing });
+      } else {
+        acc = moveAccuracy(e.loss);
+      }
+
+      // Small penalty if a non-best move had horizon-noise winLoss=0 despite positive cp loss
+      if (
+        acc === 100
+        && e.category !== "best"
+        && !stillCrushing
+        && typeof e.loss === "number"
+        && e.loss > 15
+      ) {
+        acc = moveAccuracy(e.loss);
+      }
+
+      // Volatility & criticality weighting:
+      // - Errors always get full/elevated weight so they cannot be hidden
+      // - Quiet garbage-time moves in already-decided positions (<12% or >88% Win%) get low weight (0.4)
+      if (e.category === "blunder" || e.category === "miss" || (e.winLoss ?? 0) >= 20 || ( !stillCrushing && (e.loss ?? 0) >= 300 )) {
+        weight = 1.9;
+      } else if (e.category === "mistake" || (e.winLoss ?? 0) >= 12 || ( !stillCrushing && (e.loss ?? 0) >= 150 )) {
+        weight = 1.5;
+      } else if (e.category === "inaccuracy" || (e.winLoss ?? 0) >= 4.5 || ( !stillCrushing && (e.loss ?? 0) >= 75 )) {
+        weight = 1.2;
+      } else if (beforeWin < 12 || beforeWin > 88) {
+        weight = 0.4;
+      } else if (beforeWin >= 30 && beforeWin <= 70) {
+        weight = 1.15;
+      }
+    }
+
+    weightedSum += weight * acc;
+    // Harmonic floor at 10 heavily penalizes blunders without dividing by zero
+    harmonicDenom += weight / Math.max(10, acc);
+    totalWeight += weight;
+  }
+
+  if (totalWeight <= 0) return null;
+  const weightedMean = weightedSum / totalWeight;
+  const harmonicMean = totalWeight / harmonicDenom;
+  const blended = 0.52 * weightedMean + 0.48 * harmonicMean;
+  return Math.max(0, Math.min(100, Math.round(blended * 10) / 10));
 }
 
 export function adjacentMistakePly(currentPly, direction, entries) {
@@ -211,8 +286,7 @@ export function classifyPlayedMove({
     return { loss, winLoss: Math.max(winLoss, 15), category: beforeWin >= 15 ? "blunder" : "mistake" };
   }
 
-  // Chess.com-style Expected Points (Win%) thresholds
-  if (winLoss < 5.5) {
+  if (winLoss < 4.5 && (afterMoverCp >= 500 || loss < 85)) {
     return { loss, winLoss, category: "good" };
   }
 
@@ -222,7 +296,15 @@ export function classifyPlayedMove({
     return { loss, winLoss, category: "miss" };
   }
 
-  if (winLoss >= 22.0) return { loss, winLoss, category: "blunder" };
+  // Centipawn hang guard when not dead-won/dead-lost (catches hanging pieces when down -3..-6)
+  const beforeWhiteCp = whiteScore(beforeScore, beforeScore?.turn || turn);
+  const beforeMoverCp = turn === "w" ? beforeWhiteCp : -beforeWhiteCp;
+  if (afterMoverCp < 250 && beforeMoverCp > -650) {
+    if (loss >= 350) return { loss, winLoss, category: "blunder" };
+    if (loss >= 200) return { loss, winLoss, category: "mistake" };
+  }
+
+  if (winLoss >= 20.0) return { loss, winLoss, category: "blunder" };
   if (winLoss >= 12.0) return { loss, winLoss, category: "mistake" };
   return { loss, winLoss, category: "inaccuracy" };
 }

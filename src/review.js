@@ -1610,7 +1610,7 @@ function renderMoveSummary(analysis) {
 
   const note = document.createElement("p");
   note.className = "summary-note";
-  note.textContent = "Accuracy uses Win% (Expected Points) so winning positions aren't over-penalized. Opening book moves count as 100%.";
+  note.textContent = "Accuracy blends volatility-weighted Win% precision with a harmonic blunder penalty — blunders and mistakes drop your score sharply, and garbage-time moves can't pad it.";
 
   summary.replaceChildren(table, note);
   summary.hidden = false;
