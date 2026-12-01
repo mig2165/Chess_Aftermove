@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Game review · Aftermove</title>
+    <title>Game Review · Aftermove</title>
     <link rel="stylesheet" href="review.css">
   </head>
   <body>
@@ -22,34 +22,174 @@
         </nav>
       </header>
 
-      <section id="review-puzzles-banner" class="review-puzzles-banner" aria-label="Daily puzzles summary">
-        <div class="review-puzzles-copy">
-          <span class="review-puzzles-kicker">DAILY PUZZLES</span>
-          <strong id="review-puzzles-title">Today’s 10 fresh puzzles are ready</strong>
-          <span id="review-puzzles-meta" class="review-puzzles-meta">0 / 10 solved · 🔥 0d streak · ELO 1000</span>
-        </div>
-        <a id="review-puzzles-cta" class="review-puzzles-cta" href="puzzles.html">Play today’s 10 puzzles →</a>
-      </section>
-
       <section class="review-intro">
-        <div>
-          <p class="section-index">THE GAME IS OVER. NOW WE CAN TALK.</p>
+        <div class="studio-title-block">
+          <p class="section-index">POST-GAME ANALYSIS STUDIO</p>
           <h1 id="review-title">Let’s look at the game.</h1>
-          <p id="review-summary" class="summary">Stockfish will review the completed game on this device.</p>
+          <p id="review-summary" class="summary">Stockfish 19 reviews your completed game locally on this device.</p>
         </div>
         <div class="review-actions-group">
-          <div class="depth-picker">
-            <label for="engine-depth-select" class="depth-label">ENGINE DEPTH</label>
-            <select id="engine-depth-select" class="depth-select" title="Analysis depth and evaluation speed">
-              <option value="10">Quick · Depth 10 (~4s)</option>
-              <option value="12" selected>Standard · Depth 12 (~10s)</option>
-              <option value="15">Deep · Depth 15 (~25s)</option>
-            </select>
+          <div class="studio-toolbar-row">
+            <div class="depth-picker">
+              <label for="engine-depth-select" class="depth-label">DEPTH</label>
+              <select id="engine-depth-select" class="depth-select" title="Analysis depth and evaluation speed">
+                <option value="10">Quick · d10</option>
+                <option value="12" selected>Standard · d12</option>
+                <option value="15">Deep · d15</option>
+              </select>
+            </div>
+            <details class="key-popover">
+              <summary class="key-popover-trigger">Move Key ▾</summary>
+              <section class="classification-key" aria-labelledby="classification-key-title">
+                <h3 id="classification-key-title">Move-rating key</h3>
+                <ul>
+                  <li><b class="rating-brilliant">✧ Brilliant</b><span>sound piece sacrifice</span></li>
+                  <li><b class="rating-good">✦ Great</b><span>critical find or punish</span></li>
+                  <li><b class="rating-good">✓ Best</b><span>Stockfish’s top move</span></li>
+                  <li><b class="rating-book">📖 Book</b><span>standard opening theory</span></li>
+                  <li><b>· Good</b><span>holds the position</span></li>
+                  <li><b>× Miss</b><span>missed winning tactic</span></li>
+                  <li><b class="rating-bad">?! Inaccuracy</b><span>smaller slip</span></li>
+                  <li><b class="rating-bad">! Mistake</b><span>clear loss of ground</span></li>
+                  <li><b class="rating-bad">‼ Blunder</b><span>major evaluation drop</span></li>
+                </ul>
+              </section>
+            </details>
+            <button id="analyze-button" class="primary-button" type="button" disabled>Analyze with Stockfish</button>
           </div>
-          <button id="analyze-button" class="primary-button" type="button" disabled>Analyze with Stockfish</button>
         </div>
       </section>
 
+      <section id="progress-region" class="progress-region" aria-live="polite" hidden>
+        <div class="progress-copy"><span id="progress-message">Starting engine…</span><span id="progress-number"></span></div>
+        <div class="progress-track"><span id="progress-bar"></span></div>
+      </section>
+      <p id="error-message" class="error-message" role="alert" hidden></p>
+
+      <!-- STUDIO WORKSPACE: BOARD STAGE + INSPECTOR -->
+      <section class="analysis-section studio-workspace">
+        <div class="replay-layout">
+          <!-- LEFT COLUMN: BOARD STAGE -->
+          <div class="board-column">
+            <div class="board-theme-bar">
+              <div class="theme-picker-group">
+                <label for="board-piece-select">Pieces:</label>
+                <select id="board-piece-select" class="theme-select" title="Choose piece design">
+                  <option value="modern" selected>Modern Vector (Staunton)</option>
+                  <option value="minimal">Minimalist Geometric</option>
+                  <option value="woodcraft">Classic Woodcraft</option>
+                  <option value="neon">Cyber Neon</option>
+                  <option value="classic">Unicode Glyphs (Classic)</option>
+                </select>
+              </div>
+              <div class="theme-picker-group">
+                <label for="board-color-select">Board:</label>
+                <select id="board-color-select" class="theme-select" title="Choose board colors">
+                  <option value="sage" selected>Sage Forest</option>
+                  <option value="wood">Walnut &amp; Maple</option>
+                  <option value="ocean">Ocean Blue</option>
+                  <option value="slate">Monochrome Slate</option>
+                  <option value="midnight">Midnight Dark</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="board-top-strip" class="board-player-strip is-top">
+              <span id="top-player-king" class="strip-king is-black" aria-hidden="true">♚</span>
+              <span id="top-player-name" class="strip-player-name">Black</span>
+              <span id="top-player-elo" class="strip-player-elo"></span>
+              <span id="top-player-captured" class="strip-captured"></span>
+              <span id="top-player-acc" class="strip-acc-pill" hidden>—</span>
+            </div>
+
+            <div class="board-stage">
+              <div id="vertical-eval-bar" class="vertical-eval-bar" data-state="waiting" aria-hidden="true" title="Engine evaluation">
+                <div id="vertical-eval-white" class="vertical-eval-white"></div>
+                <span class="vertical-eval-midline"></span>
+                <span id="vertical-eval-label" class="vertical-eval-label">—</span>
+              </div>
+              <div id="chessboard" class="chessboard" role="grid" aria-label="Chess position after the selected move"></div>
+            </div>
+
+            <div id="board-bottom-strip" class="board-player-strip is-bottom">
+              <span id="bottom-player-king" class="strip-king is-white" aria-hidden="true">♔</span>
+              <span id="bottom-player-name" class="strip-player-name">White</span>
+              <span id="bottom-player-elo" class="strip-player-elo"></span>
+              <span id="bottom-player-captured" class="strip-captured"></span>
+              <span id="bottom-player-acc" class="strip-acc-pill" hidden>—</span>
+            </div>
+
+            <div class="board-controls">
+              <button id="prev-mistake" class="mistake-jump-button" type="button" title="Previous mistake (Shift+Left)" aria-label="Previous mistake" disabled>◀ !</button>
+              <button id="first-move" class="board-button is-compact" type="button" title="Jump to start" aria-label="First move" disabled>⏮</button>
+              <button id="previous-move" class="board-button" type="button" aria-label="Previous move" aria-keyshortcuts="ArrowLeft ArrowUp" disabled>◀</button>
+              <span id="move-position" class="move-pos-readout" aria-live="polite">Start position</span>
+              <button id="next-move" class="board-button" type="button" aria-label="Next move" aria-keyshortcuts="ArrowRight ArrowDown" disabled>▶</button>
+              <button id="last-move" class="board-button is-compact" type="button" title="Jump to end" aria-label="Last move" disabled>⏭</button>
+              <button id="next-mistake" class="mistake-jump-button" type="button" title="Next mistake (Shift+Right)" aria-label="Next mistake" disabled>! ▶</button>
+              <button id="flip-board" class="flip-board-button" type="button" title="Flip board" aria-pressed="false">↻</button>
+            </div>
+
+            <div class="replay-options">
+              <span class="keyboard-hint">← / → step moves · Shift + ← / → jump mistakes</span>
+              <label class="sound-toggle"><input id="move-sounds" type="checkbox" checked> <span>Move sounds</span></label>
+            </div>
+            <p id="sound-status" class="visually-hidden" aria-live="polite"></p>
+          </div>
+
+          <!-- RIGHT COLUMN: INSPECTOR STACK -->
+          <div class="inspector-column">
+            <section id="selected-move-panel" class="selected-move-panel inspector-card" aria-live="polite">
+              <p class="move-panel-placeholder">Analyze the completed game to see move ratings, engine lines, and tactical explanations.</p>
+            </section>
+
+            <section id="what-if-panel" class="what-if-panel" aria-live="polite" hidden>
+              <div class="what-if-heading">
+                <h3>Freeplay analysis</h3>
+                <span id="what-if-evaluation">Preparing position…</span>
+              </div>
+              <p id="what-if-status">Click one of your pieces, then a highlighted square. Stockfish will rate every alternate move.</p>
+              <p id="what-if-line" class="what-if-line"></p>
+              <div class="what-if-actions">
+                <button id="what-if-undo" type="button">Undo alternate move</button>
+                <button id="what-if-exit" type="button">Exit freeplay</button>
+              </div>
+            </section>
+
+            <section id="eval-graph-card" class="eval-graph-card" aria-label="Game evaluation timeline" hidden>
+              <div class="eval-graph-header">
+                <span class="eval-graph-title">EVALUATION TIMELINE</span>
+                <span id="eval-graph-readout" class="eval-graph-readout">Click graph to scrub</span>
+              </div>
+              <svg id="eval-graph-svg" class="eval-graph-svg" viewBox="0 0 320 68" preserveAspectRatio="none" role="img" aria-label="Evaluation curve across game moves"></svg>
+            </section>
+
+            <div class="notation-column">
+              <div class="notation-top-row">
+                <div class="notation-heading"><span>MOVE</span><span>WHITE</span><span>BLACK</span></div>
+                <span id="finding-count" class="notation-status-meta">Waiting for analysis</span>
+              </div>
+              <div id="move-list" class="move-list" aria-label="Game moves"></div>
+            </div>
+
+            <section id="advantage-panel" class="advantage-panel" aria-label="Position advantage">
+              <div class="advantage-heading">
+                <h3>Position advantage</h3>
+                <span id="advantage-evaluation">Not analyzed yet</span>
+              </div>
+              <div class="advantage-parties" aria-hidden="true"><span>WHITE</span><span>BLACK</span></div>
+              <div id="advantage-track" class="advantage-track" data-state="waiting" role="img" aria-label="Position advantage is not yet available">
+                <span id="advantage-white" class="advantage-white"></span>
+                <span class="advantage-center"></span>
+              </div>
+              <p id="advantage-swing" class="advantage-swing">Load a completed PGN, then select Analyze with Stockfish to see the evaluation and move-by-move change.</p>
+              <p class="advantage-note">Stockfish scale, not win probability.</p>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- MATCH OVERVIEW & MOVE QUALITY BREAKDOWN -->
       <section id="match-banner" class="match-banner" hidden aria-label="Game participants and result">
         <div class="match-player white-player">
           <span class="player-icon" aria-hidden="true">♔</span>
@@ -80,108 +220,15 @@
         </div>
       </section>
 
-      <section id="progress-region" class="progress-region" aria-live="polite" hidden>
-        <div class="progress-copy"><span id="progress-message">Starting engine…</span><span id="progress-number"></span></div>
-        <div class="progress-track"><span id="progress-bar"></span></div>
-      </section>
-      <p id="error-message" class="error-message" role="alert" hidden></p>
+      <div id="move-summary" class="move-summary" aria-live="polite" hidden></div>
 
-      <section class="analysis-section">
-        <div class="section-heading">
-          <h2>Replay the game</h2>
-          <span id="finding-count">Waiting for analysis</span>
+      <section id="review-puzzles-banner" class="review-puzzles-banner" aria-label="Daily puzzles summary">
+        <div class="review-puzzles-copy">
+          <span class="review-puzzles-kicker">DAILY PUZZLES</span>
+          <strong id="review-puzzles-title">Today’s 10 fresh puzzles are ready</strong>
+          <span id="review-puzzles-meta" class="review-puzzles-meta">0 / 10 solved · 🔥 0d streak · ELO 1000</span>
         </div>
-        <div id="move-summary" class="move-summary" aria-live="polite" hidden></div>
-        <section class="classification-key" aria-labelledby="classification-key-title">
-          <h3 id="classification-key-title">Move-rating key</h3>
-          <ul>
-            <li><b class="rating-bad">‼ Blunder</b><span>major evaluation drop</span></li>
-            <li><b class="rating-bad">! Mistake</b><span>clear loss of ground</span></li>
-            <li><b class="rating-bad">?! Inaccuracy</b><span>smaller meaningful slip</span></li>
-            <li><b>× Miss</b><span>missed tactical chance</span></li>
-            <li><b>· OK</b><span>holds the position</span></li>
-            <li><b class="rating-good">✦ Great</b><span>noticeably improves the position</span></li>
-            <li><b class="rating-good">✓ Best</b><span>Stockfish’s top move</span></li>
-            <li><b class="rating-book">📖 Book</b><span>standard opening theory</span></li>
-            <li><b class="rating-brilliant">✧ Brilliant</b><span>sound piece sacrifice</span></li>
-          </ul>
-        </section>
-        <div class="replay-layout">
-          <div class="board-column">
-            <!-- Board & Piece Appearance Customizer -->
-            <div class="board-theme-bar">
-              <div class="theme-picker-group">
-                <label for="board-piece-select">Pieces:</label>
-                <select id="board-piece-select" class="theme-select" title="Choose piece design">
-                  <option value="modern" selected>Modern Vector (Staunton)</option>
-                  <option value="minimal">Minimalist Geometric</option>
-                  <option value="woodcraft">Classic Woodcraft</option>
-                  <option value="neon">Cyber Neon</option>
-                  <option value="classic">Unicode Glyphs (Classic)</option>
-                </select>
-              </div>
-              <div class="theme-picker-group">
-                <label for="board-color-select">Board:</label>
-                <select id="board-color-select" class="theme-select" title="Choose board colors">
-                  <option value="sage" selected>Sage Forest</option>
-                  <option value="wood">Walnut &amp; Maple</option>
-                  <option value="ocean">Ocean Blue</option>
-                  <option value="slate">Monochrome Slate</option>
-                  <option value="midnight">Midnight Dark</option>
-                </select>
-              </div>
-            </div>
-
-            <div id="chessboard" class="chessboard" role="grid" aria-label="Chess position after the selected move"></div>
-            <div class="board-controls">
-              <button id="prev-mistake" class="mistake-jump-button" type="button" title="Previous mistake (Shift+Left)" aria-label="Previous mistake" disabled>◀ Mistake</button>
-              <button id="previous-move" class="board-button" type="button" aria-label="Previous move" aria-keyshortcuts="ArrowLeft ArrowUp" disabled>◀</button>
-              <span id="move-position" aria-live="polite">Start position</span>
-              <button id="next-move" class="board-button" type="button" aria-label="Next move" aria-keyshortcuts="ArrowRight ArrowDown" disabled>▶</button>
-              <button id="next-mistake" class="mistake-jump-button" type="button" title="Next mistake (Shift+Right)" aria-label="Next mistake" disabled>Mistake ▶</button>
-            </div>
-            <div class="board-actions">
-              <button id="flip-board" class="flip-board-button" type="button" aria-pressed="false">↻ Flip board</button>
-            </div>
-            <section id="advantage-panel" class="advantage-panel" aria-label="Position advantage">
-              <div class="advantage-heading">
-                <h3>Position advantage</h3>
-                <span id="advantage-evaluation">Not analyzed yet</span>
-              </div>
-              <div class="advantage-parties" aria-hidden="true"><span>WHITE</span><span>BLACK</span></div>
-              <div id="advantage-track" class="advantage-track" data-state="waiting" role="img" aria-label="Position advantage is not yet available">
-                <span id="advantage-white" class="advantage-white"></span>
-                <span class="advantage-center"></span>
-              </div>
-              <p id="advantage-swing" class="advantage-swing">Load a completed PGN, then select Analyze with Stockfish to see the evaluation and move-by-move change.</p>
-              <p class="advantage-note">Stockfish scale, not win probability.</p>
-            </section>
-            <section id="selected-move-panel" class="selected-move-panel" aria-live="polite">
-              <p class="move-panel-placeholder">Analyze the completed game to see move ratings and engine alternatives.</p>
-            </section>
-            <section id="what-if-panel" class="what-if-panel" aria-live="polite" hidden>
-              <div class="what-if-heading">
-                <h3>Freeplay analysis</h3>
-                <span id="what-if-evaluation">Preparing position…</span>
-              </div>
-              <p id="what-if-status">Click one of your pieces, then a highlighted square. Stockfish will rate every alternate move.</p>
-              <p id="what-if-line" class="what-if-line"></p>
-              <div class="what-if-actions">
-                <button id="what-if-undo" type="button">Undo alternate move</button>
-                <button id="what-if-exit" type="button">Exit freeplay</button>
-              </div>
-            </section>
-            <div class="replay-options">
-              <span class="keyboard-hint">Arrow keys to step · Shift+Arrows for mistakes</span>
-              <label class="sound-toggle"><input id="move-sounds" type="checkbox" checked> <span>Move sounds</span></label>
-            </div>
-            <p id="sound-status" class="visually-hidden" aria-live="polite"></p>
-          </div>
-          <div class="notation-column">
-            <div class="notation-heading"><span>MOVE</span><span>WHITE</span><span>BLACK</span></div>
-            <div id="move-list" class="move-list" aria-label="Game moves"></div>
-          </div>
-        </div>
+        <a id="review-puzzles-cta" class="review-puzzles-cta" href="puzzles.html">Play today’s 10 puzzles →</a>
       </section>
 
       <section id="reflection-section" class="reflection-section" hidden>
@@ -286,7 +333,7 @@
 
       <footer>
         <span>Stockfish calculations stay local. No live hints were shown.</span>
-        <a href="https://github.com/mig2165/Chess_ai" target="_blank" rel="noreferrer">Source & notices</a>
+        <a href="https://github.com/mig2165/Chess_ai" target="_blank" rel="noreferrer">Source &amp; notices</a>
       </footer>
     </main>
     <script src="review.js"></script>

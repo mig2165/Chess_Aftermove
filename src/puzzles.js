@@ -1,5 +1,6 @@
 import { Chess } from "chess.js";
 import { displaySquare, boardPoint } from "./board-view.js";
+import { computeMaterialState, squareEdgeLabels } from "./board-extras.js";
 import { PIECE_THEMES, BOARD_THEMES } from "./piece-svgs.js";
 import {
   applyOpponentReply,
@@ -210,10 +211,65 @@ function activeDisplayState() {
   };
 }
 
+function appendCoordLabels(cell, row, col) {
+  const { rankLabel, fileLabel } = squareEdgeLabels(row, col, boardFlipped);
+  if (rankLabel) {
+    const rEl = document.createElement("span");
+    rEl.className = "coord-rank";
+    rEl.setAttribute("aria-hidden", "true");
+    rEl.textContent = rankLabel;
+    cell.append(rEl);
+  }
+  if (fileLabel) {
+    const fEl = document.createElement("span");
+    fEl.className = "coord-file";
+    fEl.setAttribute("aria-hidden", "true");
+    fEl.textContent = fileLabel;
+    cell.append(fEl);
+  }
+}
+
+function renderPuzzlePlayerStrips(fen, solverColor = "w") {
+  const topColor = boardFlipped ? "w" : "b";
+  const bottomColor = boardFlipped ? "b" : "w";
+  const mat = computeMaterialState(fen);
+
+  const fillStrip = (side, kingId, labelId, capId) => {
+    const kingEl = $(kingId);
+    const labelEl = $(labelId);
+    const capEl = $(capId);
+    if (kingEl) kingEl.textContent = side === "w" ? "♔" : "♚";
+    if (labelEl) {
+      const sideWord = side === "w" ? "White" : "Black";
+      labelEl.textContent = side === solverColor ? `You (${sideWord})` : `Opponent (${sideWord})`;
+    }
+    if (capEl) {
+      capEl.replaceChildren();
+      const glyphs = side === "w" ? mat.capturedByWhiteText : mat.capturedByBlackText;
+      if (glyphs) {
+        const gSpan = document.createElement("span");
+        gSpan.textContent = glyphs;
+        capEl.append(gSpan);
+      }
+      const adv = side === "w" ? mat.diff : -mat.diff;
+      if (adv > 0) {
+        const pill = document.createElement("span");
+        pill.className = "strip-adv";
+        pill.textContent = `+${adv}`;
+        capEl.append(pill);
+      }
+    }
+  };
+
+  fillStrip(topColor, "#puzzle-top-king", "#puzzle-top-label", "#puzzle-top-captured");
+  fillStrip(bottomColor, "#puzzle-bottom-king", "#puzzle-bottom-label", "#puzzle-bottom-captured");
+}
+
 function renderBoard() {
   const activeTheme = PIECE_THEMES[currentPieceTheme] || PIECE_THEMES.modern;
   if (!session) {
     const idleChess = new Chess();
+    renderPuzzlePlayerStrips(idleChess.fen(), "w");
     const cells = [];
     for (let row = 0; row < 8; row += 1) {
       for (let col = 0; col < 8; col += 1) {
@@ -236,6 +292,7 @@ function renderBoard() {
             else cell.textContent = pieceGlyph[piece.color + piece.type] || "";
           }
         }
+        appendCoordLabels(cell, row, col);
         cells.push(cell);
       }
     }
@@ -249,6 +306,7 @@ function renderBoard() {
   const { fen, lastMove } = activeDisplayState();
   const displayChess = new Chess(fen);
   const solver = getSolverColor(session);
+  renderPuzzlePlayerStrips(fen, solver);
   const canInteract = session.status === "playing" && !animatingReply && !solutionRevealed;
   const legalTargets = canInteract ? legalDestinationsFrom(session.chess, selectedSquare) : new Map();
 
@@ -291,6 +349,7 @@ function renderBoard() {
         cell.append(badge);
       }
 
+      appendCoordLabels(cell, row, col);
       cell.disabled = !canInteract && session.status !== "solved";
       cells.push(cell);
     }

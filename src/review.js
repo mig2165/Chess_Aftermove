@@ -1,6 +1,7 @@
 import { Chess } from "chess.js";
 import { evaluationAtPly, formatEvaluation, formatEvaluationSwing, whiteAdvantageShare } from "./advantage.js";
 import { boardPoint, displaySquare } from "./board-view.js";
+import { buildEvalGraphData, computeMaterialState, squareEdgeLabels } from "./board-extras.js";
 import { adjacentMistakePly, adjacentPly, classifyPlayedMove, dispatchParallelTasks, isBadMove, moveMark, playerAccuracy, scoreFromInfo, whiteScore } from "./engine-logic.js";
 import { identifyOpening } from "./openings.js";
 import { detectGamePatterns, getHistoricalHabits, recordGamePatterns } from "./reflection.js";
@@ -318,11 +319,18 @@ chrome.storage.onChanged.addListener((changes, area) => {
     $("#pgn-display").disabled = true;
     $("#move-sounds").disabled = true;
     $("#flip-board").disabled = true;
+    if ($("#first-move")) $("#first-move").disabled = true;
+    if ($("#last-move")) $("#last-move").disabled = true;
     $("#move-list").replaceChildren();
     $("#move-summary").hidden = true;
     $("#advantage-panel").hidden = true;
+    if ($("#eval-graph-card")) $("#eval-graph-card").hidden = true;
+    if ($("#white-accuracy-badge")) $("#white-accuracy-badge").hidden = true;
+    if ($("#black-accuracy-badge")) $("#black-accuracy-badge").hidden = true;
+    if ($("#blunder-drill-banner")) $("#blunder-drill-banner").hidden = true;
     $("#selected-move-panel").textContent = "Review is locked while a game is being recorded.";
     renderBoard();
+    renderAdvantage();
     findingsElement.textContent = "Review is locked while a game is being recorded. Aftermove stays silent until the result.";
     $("#finding-count").textContent = "Review locked";
     $("#coach-answer").textContent = "";
@@ -334,6 +342,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
     $("#coach-question").disabled = false;
     $("#move-sounds").disabled = false;
     $("#flip-board").disabled = false;
+    if ($("#first-move")) $("#first-move").disabled = false;
+    if ($("#last-move")) $("#last-move").disabled = false;
     initialize().catch(() => {});
   }
   applyGate();
@@ -813,14 +823,35 @@ function renderBoard() {
         cell.append(badge);
       }
 
+      const { rankLabel, fileLabel } = squareEdgeLabels(row, column, boardFlipped);
+      if (rankLabel) {
+        const rEl = document.createElement("span");
+        rEl.className = "coord-rank";
+        rEl.setAttribute("aria-hidden", "true");
+        rEl.textContent = rankLabel;
+        cell.append(rEl);
+      }
+      if (fileLabel) {
+        const fEl = document.createElement("span");
+        fEl.className = "coord-file";
+        fEl.setAttribute("aria-hidden", "true");
+        fEl.textContent = fileLabel;
+        cell.append(fEl);
+      }
+
       cells.push(cell);
     }
   }
 
   boardElement.replaceChildren(...cells);
   if (arrowMove) appendBestArrow(boardElement, arrowMove);
+  renderBoardPlayerStrips(position.fen());
 
   boardElement.setAttribute("aria-label", `Chess position after the selected move, shown from ${boardFlipped ? "Black" : "White"}'s perspective`);
+  const firstMoveBtn = $("#first-move");
+  const lastMoveBtn = $("#last-move");
+  if (firstMoveBtn) firstMoveBtn.disabled = gameLocked || freeplay || inContinuationPreview || selectedPly === 0;
+  if (lastMoveBtn) lastMoveBtn.disabled = gameLocked || freeplay || inContinuationPreview || selectedPly >= gameHistory.length;
   $("#previous-move").disabled = gameLocked || freeplay || inContinuationPreview || selectedPly === 0;
   $("#next-move").disabled = gameLocked || freeplay || inContinuationPreview || selectedPly >= gameHistory.length;
 
@@ -883,18 +914,173 @@ function appendBestArrow(boardElement, uciMove) {
   boardElement.append(svg);
 }
 
+function renderBoardPlayerStrips(currentFen) {
+  const headers = extractPgnHeaders(pgn);
+  const whiteName = headers.White || "White";
+  const blackName = headers.Black || "Black";
+  const whiteElo = headers.WhiteElo ? `(${headers.WhiteElo})` : "";
+  const blackElo = headers.BlackElo ? `(${headers.BlackElo})` : "";
+  const whiteAcc = ready && entries.length ? playerAccuracy(entries, "w") : null;
+  const blackAcc = ready && entries.length ? playerAccuracy(entries, "b") : null;
+  const mat = computeMaterialState(currentFen);
+
+  const topSide = boardFlipped ? "w" : "b";
+  const bottomSide = boardFlipped ? "b" : "w";
+
+  const populate = (side, prefix) => {
+    const isW = side === "w";
+    const kingEl = $(`#${prefix}-player-king`);
+    const nameEl = $(`#${prefix}-player-name`);
+    const eloEl = $(`#${prefix}-player-elo`);
+    const capEl = $(`#${prefix}-player-captured`);
+    const accEl = $(`#${prefix}-player-acc`);
+
+    if (kingEl) {
+      kingEl.textContent = isW ? "♔" : "♚";
+      kingEl.classList.toggle("is-white", isW);
+      kingEl.classList.toggle("is-black", !isW);
+    }
+    if (nameEl) nameEl.textContent = isW ? whiteName : blackName;
+    if (eloEl) eloEl.textContent = isW ? whiteElo : blackElo;
+    if (capEl) {
+      capEl.replaceChildren();
+      const glyphs = isW ? mat.capturedByWhiteText : mat.capturedByBlackText;
+      if (glyphs) {
+        const g = document.createElement("span");
+        g.textContent = glyphs;
+        capEl.append(g);
+      }
+      const adv = isW ? mat.diff : -mat.diff;
+      if (adv > 0) {
+        const pill = document.createElement("span");
+        pill.className = "strip-mat-adv";
+        pill.textContent = `+${adv}`;
+        capEl.append(pill);
+      }
+    }
+    if (accEl) {
+      const accVal = isW ? whiteAcc : blackAcc;
+      if (accVal != null && !gameLocked) {
+        accEl.textContent = `${accVal}%`;
+        accEl.hidden = false;
+      } else {
+        accEl.hidden = true;
+      }
+    }
+  };
+
+  populate(topSide, "top");
+  populate(bottomSide, "bottom");
+}
+
+function updateVerticalEvalBar({ waiting = false, share = 0.5, shortLabel = "—", leader = "even" } = {}) {
+  const bar = $("#vertical-eval-bar");
+  const fill = $("#vertical-eval-white");
+  const lbl = $("#vertical-eval-label");
+  if (!bar || !fill || !lbl) return;
+  bar.classList.toggle("is-flipped", boardFlipped);
+  if (waiting || gameLocked) {
+    bar.dataset.state = "waiting";
+    bar.dataset.leader = "even";
+    fill.style.height = "50%";
+    lbl.textContent = "—";
+    return;
+  }
+  bar.dataset.state = "ready";
+  bar.dataset.leader = leader;
+  const pct = Math.max(3, Math.min(97, Math.round(share * 1000) / 10));
+  fill.style.height = `${pct}%`;
+  lbl.textContent = shortLabel;
+}
+
+function shortEvalBadge(score) {
+  if (!score) return "0.0";
+  if (score.type === "mate") {
+    return `M${Math.abs(score.value)}`;
+  }
+  const wCp = whiteScore(score, score.turn);
+  const pawns = Math.abs(wCp / 100);
+  const formatted = pawns >= 10 ? pawns.toFixed(0) : pawns.toFixed(1);
+  if (wCp > 0) return `+${formatted}`;
+  if (wCp < 0) return `-${formatted}`;
+  return "0.0";
+}
+
+function renderEvalGraph() {
+  const card = $("#eval-graph-card");
+  const svg = $("#eval-graph-svg");
+  const readout = $("#eval-graph-readout");
+  if (!card || !svg) return;
+
+  if (gameLocked || !ready || !entries.length) {
+    card.hidden = true;
+    svg.innerHTML = "";
+    return;
+  }
+
+  const graph = buildEvalGraphData(entries, 320, 68);
+  if (!graph) {
+    card.hidden = true;
+    return;
+  }
+
+  card.hidden = false;
+  const activePt = graph.points[Math.min(selectedPly, graph.points.length - 1)] || graph.points[0];
+  if (readout) {
+    readout.textContent = selectedPly === 0
+      ? "Start · 0.0"
+      : `${plyMoveMeta(selectedPly).fullMove}${plyMoveMeta(selectedPly).turn === "b" ? "..." : "."} ${activePt.san || ""}`;
+  }
+
+  const markerDots = graph.markers.map((m) => {
+    const color = m.category === "brilliant"
+      ? "#83dcda"
+      : m.category === "blunder"
+      ? "#f87171"
+      : "#fbbf24";
+    return `<circle cx="${m.x}" cy="${m.y}" r="2.8" fill="${color}" stroke="#0c1210" stroke-width="1" />`;
+  }).join("");
+
+  svg.innerHTML = `
+    <defs>
+      <linearGradient id="evalWhiteGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#d8f36a" stop-opacity="0.42" />
+        <stop offset="100%" stop-color="#d8f36a" stop-opacity="0.05" />
+      </linearGradient>
+    </defs>
+    <line x1="0" y1="${graph.midY}" x2="${graph.width}" y2="${graph.midY}" stroke="rgba(255,255,255,0.16)" stroke-dasharray="3,3" stroke-width="1" />
+    <path d="${graph.whiteAreaPath}" fill="url(#evalWhiteGrad)" />
+    <path d="${graph.linePath}" fill="none" stroke="#e8efe9" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" />
+    ${markerDots}
+    <line x1="${activePt.x}" y1="0" x2="${activePt.x}" y2="${graph.height}" stroke="#d8f36a" stroke-width="1.6" />
+    <circle cx="${activePt.x}" cy="${activePt.y}" r="3.6" fill="#d8f36a" stroke="#0c1210" stroke-width="1.3" />
+  `;
+}
+
 function jumpToPly(ply) {
   if (gameLocked || whatIfGame) return;
   const previousPly = selectedPly;
   selectedPly = Math.max(0, Math.min(gameHistory.length, ply));
-  for (const button of $("#move-list").querySelectorAll(".move-token")) {
-    button.setAttribute("aria-current", Number(button.dataset.ply) === selectedPly ? "true" : "false");
+  const listEl = $("#move-list");
+  let activeBtn = null;
+  for (const button of listEl.querySelectorAll(".move-token")) {
+    const isCurrent = Number(button.dataset.ply) === selectedPly;
+    button.setAttribute("aria-current", isCurrent ? "true" : "false");
+    if (isCurrent) activeBtn = button;
+  }
+  if (activeBtn && listEl) {
+    const btnTop = activeBtn.offsetTop - listEl.offsetTop;
+    const btnBottom = btnTop + activeBtn.offsetHeight;
+    if (btnTop < listEl.scrollTop || btnBottom > listEl.scrollTop + listEl.clientHeight) {
+      listEl.scrollTop = Math.max(0, btnTop - listEl.clientHeight / 2 + activeBtn.offsetHeight / 2);
+    }
   }
   bestMoveVisible = false;
   bestMoveDismissed = false;
   bestSequenceStep = 0;
   renderBoard();
   renderAdvantage();
+  renderEvalGraph();
   renderSelectedMovePanel();
   if (selectedPly !== previousPly) playMoveCue(selectedPly);
 }
@@ -1619,7 +1805,10 @@ function renderMoveSummary(analysis) {
 function renderAdvantage() {
   const panel = $("#advantage-panel");
   panel.hidden = gameLocked;
-  if (gameLocked) return;
+  if (gameLocked) {
+    updateVerticalEvalBar({ waiting: true });
+    return;
+  }
 
   const label = $("#advantage-evaluation");
   const track = $("#advantage-track");
@@ -1632,11 +1821,13 @@ function renderAdvantage() {
 
     if (whatIfGame.isCheckmate()) {
       const winner = whatIfGame.turn() === "w" ? "Black" : "White";
+      const share = winner === "White" ? 0.97 : 0.03;
       label.textContent = `${winner} wins · checkmate`;
-      fill.style.transform = `scaleX(${winner === "White" ? 0.97 : 0.03})`;
+      fill.style.transform = `scaleX(${share})`;
       fill.dataset.leader = winner.toLowerCase();
       track.setAttribute("aria-label", `${winner} wins by checkmate`);
       swing.textContent = `${whatIfLastMove?.move?.san || "Move"} delivers checkmate.`;
+      updateVerticalEvalBar({ share, shortLabel: "#", leader: winner.toLowerCase() });
       return;
     }
 
@@ -1646,6 +1837,7 @@ function renderAdvantage() {
       fill.dataset.leader = "even";
       track.setAttribute("aria-label", "Drawn position");
       swing.textContent = "Position is a draw.";
+      updateVerticalEvalBar({ share: 0.5, shortLabel: "0.0", leader: "even" });
       return;
     }
 
@@ -1654,10 +1846,12 @@ function renderAdvantage() {
       const score = whiteScore(currentScore, currentScore.turn);
       const share = whiteAdvantageShare(currentScore);
       const evaluation = formatEvaluation(currentScore);
+      const leader = score > 0 ? "white" : score < 0 ? "black" : "even";
       label.textContent = evaluation;
       fill.style.transform = `scaleX(${share})`;
-      fill.dataset.leader = score > 0 ? "white" : score < 0 ? "black" : "even";
+      fill.dataset.leader = leader;
       track.setAttribute("aria-label", `${evaluation}. White advantage scale at ${Math.round(share * 100)} percent.`);
+      updateVerticalEvalBar({ share, shortLabel: shortEvalBadge(currentScore), leader });
 
       if (whatIfLastMove?.previousScore) {
         const moveSwing = (currentScore.type !== "mate" && whatIfLastMove.previousScore.type !== "mate")
@@ -1676,6 +1870,7 @@ function renderAdvantage() {
       swing.textContent = whatIfLastMove?.move?.san
         ? `Evaluating ${whatIfLastMove.move.san} with Stockfish…`
         : "Evaluating alternate position…";
+      updateVerticalEvalBar({ waiting: true });
       return;
     }
 
@@ -1684,11 +1879,13 @@ function renderAdvantage() {
       const score = whiteScore(baseEntry.score, baseEntry.score.turn);
       const share = whiteAdvantageShare(baseEntry.score);
       const evaluation = formatEvaluation(baseEntry.score);
+      const leader = score > 0 ? "white" : score < 0 ? "black" : "even";
       label.textContent = evaluation;
       fill.style.transform = `scaleX(${share})`;
-      fill.dataset.leader = score > 0 ? "white" : score < 0 ? "black" : "even";
+      fill.dataset.leader = leader;
       track.setAttribute("aria-label", `${evaluation}. White advantage scale at ${Math.round(share * 100)} percent.`);
       swing.textContent = "Exploring alternative moves from this position.";
+      updateVerticalEvalBar({ share, shortLabel: shortEvalBadge(baseEntry.score), leader });
       return;
     }
 
@@ -1697,6 +1894,7 @@ function renderAdvantage() {
     fill.style.transform = "scaleX(0.5)";
     fill.dataset.leader = "even";
     swing.textContent = "Make a move on the board to see Stockfish's evaluation.";
+    updateVerticalEvalBar({ waiting: true });
     return;
   }
 
@@ -1710,6 +1908,7 @@ function renderAdvantage() {
     swing.textContent = pgnValid
       ? "Select Analyze with Stockfish to see the evaluation and move-by-move change."
       : "Load a completed PGN, then select Analyze with Stockfish to see the evaluation and move-by-move change.";
+    updateVerticalEvalBar({ waiting: true });
     return;
   }
 
@@ -1717,11 +1916,13 @@ function renderAdvantage() {
 
   if (position.checkmate) {
     const winner = position.entry.turn === "w" ? "White" : "Black";
+    const share = winner === "White" ? 0.97 : 0.03;
     label.textContent = `${winner} wins · checkmate`;
-    fill.style.transform = `scaleX(${winner === "White" ? 0.97 : 0.03})`;
+    fill.style.transform = `scaleX(${share})`;
     fill.dataset.leader = winner.toLowerCase();
     track.setAttribute("aria-label", `${winner} wins by checkmate`);
     swing.textContent = "The game ends here.";
+    updateVerticalEvalBar({ share, shortLabel: "#", leader: winner.toLowerCase() });
     return;
   }
 
@@ -1731,19 +1932,22 @@ function renderAdvantage() {
     fill.dataset.leader = "even";
     track.setAttribute("aria-label", "Stockfish did not return an evaluation for this position.");
     swing.textContent = "No evaluation change is available for this position.";
+    updateVerticalEvalBar({ share: 0.5, shortLabel: "0.0", leader: "even" });
     return;
   }
 
   const score = whiteScore(position.score, position.score.turn);
   const share = whiteAdvantageShare(position.score);
   const evaluation = formatEvaluation(position.score);
+  const leader = score > 0 ? "white" : score < 0 ? "black" : "even";
   label.textContent = evaluation;
   fill.style.transform = `scaleX(${share})`;
-  fill.dataset.leader = score > 0 ? "white" : score < 0 ? "black" : "even";
+  fill.dataset.leader = leader;
   track.setAttribute("aria-label", `${evaluation}. White advantage scale at ${Math.round(share * 100)} percent.`);
   swing.textContent = selectedPly === 0
     ? "Starting position."
     : formatEvaluationSwing(position.swing, position.beforeScore, position.score);
+  updateVerticalEvalBar({ share, shortLabel: shortEvalBadge(position.score), leader });
 }
 
 async function analyzeGame() {
@@ -1894,7 +2098,9 @@ async function analyzeGame() {
     await persistReviewedGameAndBlunders(result, depth);
     ready = true;
     renderMoveSummary(result);
+    renderBoard();
     renderAdvantage();
+    renderEvalGraph();
     renderSelectedMovePanel();
     setProgress("Review complete.", result.length, result.length);
     updateCoachSettingsStatus().catch(() => {});
@@ -2108,10 +2314,13 @@ async function initialize() {
   await updateCoachSettingsStatus();
   $("#move-sounds").disabled = gameLocked;
   $("#flip-board").disabled = gameLocked;
+  if ($("#first-move")) $("#first-move").disabled = gameLocked;
+  if ($("#last-move")) $("#last-move").disabled = gameLocked;
   $("#pgn-display").value = pgn;
   if (!pgn) {
     $("#review-summary").textContent = "No game PGN was found. Open Aftermove and fetch a public game, record a Chess.com game, or paste a PGN.";
     analyzeButton.disabled = true;
+    renderBoard();
     renderAdvantage();
     applyGate();
     return;
@@ -2178,8 +2387,36 @@ $("#board-color-select")?.addEventListener("change", async (event) => {
   applyBoardTheme(currentBoardTheme);
   await chrome.storage.local.set({ boardColorTheme: currentBoardTheme }).catch(() => {});
 });
+$("#first-move")?.addEventListener("click", () => jumpToPly(0));
+$("#last-move")?.addEventListener("click", () => jumpToPly(gameHistory.length));
 $("#previous-move").addEventListener("click", () => jumpToPly(adjacentPly(selectedPly, "ArrowLeft", gameHistory.length)));
 $("#next-move").addEventListener("click", () => jumpToPly(adjacentPly(selectedPly, "ArrowRight", gameHistory.length)));
+
+const evalGraphSvg = $("#eval-graph-svg");
+if (evalGraphSvg) {
+  let scrubbingGraph = false;
+  const scrubFromClientX = (clientX) => {
+    if (gameLocked || !ready || !entries.length || whatIfGame) return;
+    const rect = evalGraphSvg.getBoundingClientRect();
+    if (!rect.width) return;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const targetPly = Math.round(ratio * entries.length);
+    jumpToPly(targetPly);
+  };
+  evalGraphSvg.addEventListener("pointerdown", (e) => {
+    scrubbingGraph = true;
+    scrubFromClientX(e.clientX);
+  });
+  window.addEventListener("pointermove", (e) => {
+    if (scrubbingGraph) scrubFromClientX(e.clientX);
+  });
+  window.addEventListener("pointerup", () => {
+    scrubbingGraph = false;
+  });
+  window.addEventListener("pointercancel", () => {
+    scrubbingGraph = false;
+  });
+}
 $("#prev-mistake")?.addEventListener("click", () => {
   const nextPly = adjacentMistakePly(selectedPly, "prev", entries);
   if (nextPly != null) jumpToPly(nextPly);
@@ -2351,6 +2588,10 @@ if (dropOverlay) {
       detectedOpening = null;
       patternsRecordedForGame = false;
       $("#move-summary").hidden = true;
+      if ($("#eval-graph-card")) $("#eval-graph-card").hidden = true;
+      if ($("#white-accuracy-badge")) $("#white-accuracy-badge").hidden = true;
+      if ($("#black-accuracy-badge")) $("#black-accuracy-badge").hidden = true;
+      if ($("#blunder-drill-banner")) $("#blunder-drill-banner").hidden = true;
       $("#move-list").replaceChildren();
       $("#reflection-section").hidden = true;
       $("#coach-answer").textContent = "";
@@ -2364,6 +2605,20 @@ if (dropOverlay) {
     }
   });
 }
+
+document.addEventListener("click", (event) => {
+  const popover = document.querySelector("details.key-popover[open]");
+  if (popover && !popover.contains(event.target)) {
+    popover.open = false;
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    const popover = document.querySelector("details.key-popover[open]");
+    if (popover) popover.open = false;
+  }
+});
 
 initialize().catch((error) => {
   errorMessage.textContent = `Could not open this game: ${error.message}`;
