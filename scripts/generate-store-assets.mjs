@@ -60,7 +60,9 @@ const CHROME_SHIM = `<script>
     aiEnabled: false,
     aiKey: "",
     aiModel: "gpt-4o-mini",
-    analysisDepth: 10
+    analysisDepth: 10,
+    boardPieceTheme: "modern",
+    boardColorTheme: "sage"
   };
   window.chrome = {
     storage: {
@@ -71,7 +73,7 @@ const CHROME_SHIM = `<script>
           if (Array.isArray(keys)) {
             return Object.fromEntries(keys.map((k) => [k, store[k]]));
           }
-          return { ... keys, ...store };
+          return { ...keys, ...store };
         },
         set: async (obj) => {
           Object.assign(store, obj);
@@ -85,7 +87,8 @@ const CHROME_SHIM = `<script>
       }
     },
     runtime: {
-      getURL: (p) => "/" + String(p).replace(/^\\/+/, "")
+      getURL: (p) => "/" + String(p).replace(/^\\/+/, ""),
+      sendMessage: async () => ({})
     }
   };
 })();
@@ -103,9 +106,9 @@ const PROMO_HTML = `<!doctype html>
         overflow: hidden;
         font-family: "Segoe UI", "Helvetica Neue", sans-serif;
         background:
-          radial-gradient(ellipse at 88% 12%, rgba(216, 243, 106, 0.16), transparent 48%),
+          radial-gradient(ellipse at 88% 12%, rgba(203, 232, 87, 0.16), transparent 48%),
           radial-gradient(ellipse at 12% 100%, rgba(34, 197, 94, 0.10), transparent 45%),
-          #101719;
+          #0c1210;
         color: #f3f5ef;
         display: grid;
         grid-template-columns: 1.18fr 0.82fr;
@@ -136,12 +139,11 @@ const PROMO_HTML = `<!doctype html>
         width: 28px;
         height: 28px;
         place-items: center;
-        border: 1.5px solid #d8f36a;
-        border-radius: 8px 8px 8px 3px;
-        color: #d8f36a;
-        font: 700 17px Georgia, serif;
+        border-radius: 7px;
+        background: #cbe857;
+        color: #0c1210;
+        font: 800 16px Georgia, serif;
         letter-spacing: 0;
-        background: rgba(216, 243, 106, 0.07);
       }
       .headline {
         margin-top: 8px;
@@ -243,11 +245,11 @@ const PROMO_HTML = `<!doctype html>
       <div class="headline">
         <p class="kicker">QUIET IN-GAME · HONEST AFTER</p>
         <h1>Play first.<br><em>Review locally.</em></h1>
-        <p class="sub">Silent Chess.com recorder with local Stockfish accuracy, blunder arrows &amp; what-if lines.</p>
+        <p class="sub">Silent Chess.com recorder with Stockfish 19 analysis, eval graphs &amp; daily tactical puzzles.</p>
       </div>
       <div class="pills">
-        <span class="pill accent">✓ Local Stockfish</span>
-        <span class="pill">Zero Live Hints</span>
+        <span class="pill accent">✓ Stockfish 19 Local</span>
+        <span class="pill">Daily Puzzles · Zero Hints</span>
       </div>
     </div>
     <div class="board-card" aria-hidden="true">
@@ -310,7 +312,7 @@ function startStaticServer() {
           return;
         }
         const ext = path.extname(fullPath).toLowerCase();
-        if (relPath === "review.html") {
+        if (relPath === "review.html" || relPath === "puzzles.html") {
           let html = await fsp.readFile(fullPath, "utf8");
           html = html.replace("<head>", `<head>\n${CHROME_SHIM}`);
           res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
@@ -550,17 +552,7 @@ try {
     })()`
   );
 
-  // SCREENSHOT 2 FIRST (Top of page: Header + Match Banner + Accuracies + White vs Black Breakdown Table)
-  await evalInPage(cdp, sessionId, `window.scrollTo(0, 6)`);
-  await captureViewportPng(
-    cdp,
-    sessionId,
-    1280,
-    800,
-    path.join(assetsDir, "screenshot2-breakdown.png")
-  );
-
-  // SCREENSHOT 1: Full Chessboard + Auto Best-Move Green Arrow + Blunder Badge + Advantage Bar + Active Move List
+  // SCREENSHOT 1: Pro Studio Review — Header, Board w/ Coordinates & Material Strips, Vertical Eval Bar, Best-Move Arrow, Eval Timeline Graph & Selected Move Inspector
   const pickedInfo = await evalInPage(
     cdp,
     sessionId,
@@ -576,9 +568,9 @@ try {
       const active = document.querySelector('.move-token[aria-current="true"]');
       if (active) active.scrollIntoView({ block: "center" });
 
-      const board = document.querySelector("#chessboard");
-      const boardRect = board.getBoundingClientRect();
-      window.scrollTo(0, Math.max(0, window.scrollY + boardRect.top - 16));
+      const grid = document.querySelector(".review-grid");
+      const rect = grid ? grid.getBoundingClientRect() : null;
+      window.scrollTo(0, rect ? Math.max(0, window.scrollY + rect.top - 74) : 148);
       return {
         ply: bad?.dataset.ply,
         category: bad?.dataset.category
@@ -594,64 +586,40 @@ try {
     path.join(assetsDir, "screenshot1-review.png")
   );
 
-  // SCREENSHOT 4: 3-Move Best Continuation Sequence Card + Coach's Notes
-  const shot4Info = await evalInPage(
+  // SCREENSHOT 2: Match Banner, Strict Accuracy Comparison & Move Quality Breakdown Table
+  await evalInPage(
     cdp,
     sessionId,
     `(() => {
-      const tokens = [...document.querySelectorAll(".move-token")];
-      const candidates = tokens.filter((t) =>
-        ["blunder", "mistake", "inaccuracy"].includes(t.dataset.category)
-      );
-      let chosen = null;
-      for (const c of candidates) {
-        c.click();
-        const reason = document.querySelector(".move-panel-reason")?.textContent || "";
-        const hasCont = Boolean(document.querySelector(".best-continuation-box, .best-line-chips, .best-line-chip"));
-        if (hasCont && !/\\d{3}\\.\\d pawns/.test(reason)) {
-          chosen = { ply: c.dataset.ply, category: c.dataset.category, reason };
-          if (c.dataset.category === "blunder" || c.dataset.category === "mistake") break;
-        }
+      const summary = document.querySelector("#move-summary");
+      if (summary) {
+        const rect = summary.getBoundingClientRect();
+        window.scrollTo(0, Math.max(0, window.scrollY + rect.top - 74));
+      } else {
+        window.scrollTo(0, 620);
       }
-      const panel = document.querySelector("#selected-move-panel");
-      const rect = panel.getBoundingClientRect();
-      window.scrollTo(0, Math.max(0, window.scrollY + rect.top - 20));
-      return chosen;
     })()`
   );
-  console.log("Selected move for Screenshot 4:", shot4Info);
   await captureViewportPng(
     cdp,
     sessionId,
     1280,
     800,
-    path.join(assetsDir, "screenshot4-continuation-coach.png")
+    path.join(assetsDir, "screenshot2-breakdown.png")
   );
 
-  // SCREENSHOT 3: Interactive Freeplay ("What-if") mode with full board, alternate move scored, + highlighted legal moves
+  // SCREENSHOT 3: Interactive Freeplay ("What-if") mode with studio board, alternate move scored, + highlighted legal moves
   const freeplayInfo = await evalInPage(
     cdp,
     sessionId,
     `new Promise((resolve) => {
-      // Pick a rich middlegame position (ply 22 = 11... Nxe4) where neither side is in check
       const midToken =
         document.querySelector('.move-token[data-ply="22"]') ||
         document.querySelector('.move-token[data-ply="20"]');
       if (midToken) midToken.click();
 
-      const active = document.querySelector('.move-token[aria-current="true"]');
-      if (active) active.scrollIntoView({ block: "center" });
-
       const exploreBtn = document.querySelector(".move-panel-explore");
       if (exploreBtn) exploreBtn.click();
-
-      // Hide secondary panels below board via CSS display so renderAdvantage() does not unhide them
-      const selPanel = document.querySelector("#selected-move-panel");
-      const advPanel = document.querySelector("#advantage-panel");
-      const boardTools = document.querySelector(".board-tools");
-      if (selPanel) selPanel.style.display = "none";
-      if (advPanel) advPanel.style.display = "none";
-      if (boardTools) boardTools.style.display = "none";
 
       const waitIdle = (cb) => {
         const deadline = Date.now() + 20000;
@@ -667,12 +635,11 @@ try {
         }, 120);
       };
 
-      // Step 1: wait for initial Freeplay baseline, play one alternate move so Stockfish rates it
       waitIdle(() => {
         const squares = [...document.querySelectorAll("#chessboard .square.freeplay")];
         let moved = false;
         for (const sq of squares) {
-          if (sq.textContent.trim()) {
+          if (sq.querySelector("svg, img, .piece-glyph, .piece-svg")) {
             sq.click();
             const legal = document.querySelector("#chessboard .square.is-legal");
             if (legal) {
@@ -683,21 +650,20 @@ try {
           }
         }
 
-        // Step 2: wait for Stockfish to finish scoring that alternate move, then select a piece with >= 3 legal moves
         setTimeout(() => {
           waitIdle(() => {
             const nextSquares = [...document.querySelectorAll("#chessboard .square.freeplay")];
             let legalCount = 0;
             for (const sq of nextSquares) {
-              if (sq.textContent.trim()) {
+              if (sq.querySelector("svg, img, .piece-glyph, .piece-svg")) {
                 sq.click();
                 legalCount = document.querySelectorAll("#chessboard .square.is-legal").length;
                 if (legalCount >= 3) break;
               }
             }
-            const board = document.querySelector("#chessboard");
-            const bRect = board.getBoundingClientRect();
-            window.scrollTo(0, Math.max(0, window.scrollY + bRect.top - 14));
+            const grid = document.querySelector(".review-grid");
+            const rect = grid ? grid.getBoundingClientRect() : null;
+            window.scrollTo(0, rect ? Math.max(0, window.scrollY + rect.top - 74) : 148);
             resolve({
               moved,
               legalCount,
@@ -722,13 +688,11 @@ try {
     cdp,
     sessionId,
     `(() => {
-      // Restore any hidden panels so page layout is normal
-      const selPanel = document.querySelector("#selected-move-panel");
-      const advPanel = document.querySelector("#advantage-panel");
-      const boardTools = document.querySelector(".board-tools");
-      if (selPanel) selPanel.style.display = "";
-      if (advPanel) advPanel.style.display = "";
-      if (boardTools) boardTools.style.display = "";
+      const exitBtn = document.querySelector("#what-if-exit");
+      if (exitBtn && !exitBtn.closest("[hidden]")) exitBtn.click();
+
+      const blackBtn = document.querySelector('#reflect-black');
+      if (blackBtn) blackBtn.click();
 
       const habitsSummary = document.querySelector("#habits-summary");
       const habitsBanner = document.querySelector("#reflection-habits-banner");
@@ -741,7 +705,7 @@ try {
       if (refSection) {
         refSection.hidden = false;
         const rect = refSection.getBoundingClientRect();
-        window.scrollTo(0, Math.max(0, window.scrollY + rect.top - 18));
+        window.scrollTo(0, Math.max(0, window.scrollY + rect.top - 74));
       }
     })()`
   );
@@ -751,6 +715,45 @@ try {
     1280,
     800,
     path.join(assetsDir, "screenshot5-reflection.png")
+  );
+
+  // SCREENSHOT 4: Daily Stockfish 19 Puzzles Studio
+  console.log("Capturing Daily Stockfish 19 Puzzles screenshot...");
+  await cdp.send("Page.navigate", { url: `http://127.0.0.1:${port}/puzzles.html` }, sessionId);
+  await evalInPage(
+    cdp,
+    sessionId,
+    `new Promise((resolve, reject) => {
+      const deadline = Date.now() + 30000;
+      const timer = setInterval(() => {
+        const title = document.querySelector("#puzzle-title")?.textContent || "";
+        const hintBtn = document.querySelector("#hint-button");
+        if (title && !title.includes("Forging") && hintBtn && !hintBtn.disabled) {
+          clearInterval(timer);
+          resolve(title);
+        } else if (Date.now() > deadline) {
+          clearInterval(timer);
+          resolve(title || "timeout");
+        }
+      }, 200);
+    })`
+  );
+  await evalInPage(
+    cdp,
+    sessionId,
+    `(() => {
+      const hintBtn = document.querySelector("#hint-button");
+      if (hintBtn && !hintBtn.disabled) hintBtn.click();
+      window.scrollTo(0, 0);
+    })()`
+  );
+  await new Promise((r) => setTimeout(r, 250));
+  await captureViewportPng(
+    cdp,
+    sessionId,
+    1280,
+    800,
+    path.join(assetsDir, "screenshot4-puzzles.png")
   );
 
   // PROMO TILE: 440x280 crisp HTML/CSS render

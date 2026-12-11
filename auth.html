@@ -67,6 +67,10 @@
 
               <div class="divider-row"><span>OR PASSWORDLESS</span></div>
               <button id="send-otp-button" class="secondary-button" type="button">Email me a 6-digit login code</button>
+              <p class="privacy-footnote">
+                Signing in sends your email to Supabase Auth over HTTPS and saves a local session token.
+                <a href="https://github.com/mig2165/Chess_Aftermove/blob/main/PRIVACY.md" target="_blank" rel="noreferrer">Privacy Policy ↗</a>
+              </p>
             </form>
 
             <!-- 2. SIGN UP FORM -->
@@ -97,6 +101,16 @@
 
               <label class="field-label" for="signup-confirm">Confirm password</label>
               <input id="signup-confirm" class="field-input" type="password" autocomplete="new-password" placeholder="Repeat your password" required>
+
+              <div class="privacy-consent-box">
+                <p class="privacy-disclosure-copy">
+                  <strong>Privacy notice (optional account):</strong> Your email address, password, and optional Chess.com handle are transmitted over HTTPS to Supabase Auth solely for verification and sign-in. Session tokens stay in local Chrome storage; chess reviews and puzzles remain on your device. You can permanently delete your account anytime in Profile.
+                </p>
+                <label class="consent-check-row" for="signup-privacy-consent">
+                  <input id="signup-privacy-consent" type="checkbox" required>
+                  <span>I have read and agree to the <a href="https://github.com/mig2165/Chess_Aftermove/blob/main/PRIVACY.md" target="_blank" rel="noreferrer">Aftermove Privacy Policy ↗</a></span>
+                </label>
+              </div>
 
               <button id="signup-submit" class="primary-button" type="submit">Create account &amp; verify email</button>
             </form>
@@ -236,6 +250,10 @@
               <div>
                 <dt>Fair-play mode</dt>
                 <dd>Post-game only</dd>
+              </div>
+              <div>
+                <dt>Privacy policy</dt>
+                <dd><a class="inline-link" href="https://github.com/mig2165/Chess_Aftermove/blob/main/PRIVACY.md" target="_blank" rel="noreferrer">View Privacy Policy ↗</a></dd>
               </div>
             </dl>
 

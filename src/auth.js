@@ -443,6 +443,13 @@ signupForm?.addEventListener("submit", async (e) => {
     return;
   }
 
+  const consentCheckbox = $("#signup-privacy-consent");
+  if (consentCheckbox && !consentCheckbox.checked) {
+    showBanner("Please review and agree to the Privacy Policy before creating an account.", "error");
+    consentCheckbox.focus();
+    return;
+  }
+
   submit.disabled = true;
   submit.textContent = "Creating account…";
   showBanner("");
